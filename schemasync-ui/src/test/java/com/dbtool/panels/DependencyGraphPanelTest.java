@@ -254,4 +254,26 @@ public class DependencyGraphPanelTest {
         panel.loadObjectIntoEditor("Function: fn_two");
         assertEquals("1 / 1", panel.getFindBar().getMatchCountLabel().getText());
     }
+
+    @Test
+    void testEnsureTrailingSemicolonForPostgresFunctionsAndViews() {
+        String pgFuncRaw = "CREATE OR REPLACE FUNCTION public.test_fn()\n"
+                + " RETURNS void\n"
+                + " LANGUAGE plpgsql\n"
+                + "AS $function$\n"
+                + "BEGIN\n"
+                + "    RETURN;\n"
+                + "END\n"
+                + "$function$\n";
+        String normalized = DependencyGraphPanel.ensureTrailingSemicolon(pgFuncRaw);
+        assertTrue(normalized.endsWith("$function$;"), "PostgreSQL pg_get_functiondef output must end with ';'");
+        assertFalse(normalized.endsWith(";;"), "Must not duplicate semicolons");
+
+        // Idempotent when already terminated with ';'
+        assertEquals(normalized, DependencyGraphPanel.ensureTrailingSemicolon(normalized));
+
+        // Single-line comment placeholders stay untouched
+        assertEquals("-- Stored Function: foo", DependencyGraphPanel.ensureTrailingSemicolon("-- Stored Function: foo"));
+        assertNull(DependencyGraphPanel.ensureTrailingSemicolon(null));
+    }
 }

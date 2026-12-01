@@ -1,8 +1,21 @@
 # SchemaSync Changelog & Version History
 
-**Current Version:** 2.4.9  
+**Current Version:** 2.4.10  
 **Author:** NSENGIYUMVA Christophe  
 *Copyright © 2026 NSENGIYUMVA Christophe. All rights reserved.*
+
+---
+
+## [v2.4.10] - 2026-12-01
+### Complete Function & Routine DDL Normalization (`;`) & Overloaded PostgreSQL Function Support
+
+#### ✨ Schema Dependencies & Routine Editor Improvements (`DependencyGraphPanel`)
+* **Terminating Semicolon (`;`) Guaranteed on Extracted DDL (`ensureTrailingSemicolon`):**
+  * **Root Cause Fixed:** PostgreSQL's `pg_get_functiondef(p.oid)` (as well as MySQL `SHOW CREATE FUNCTION` / `SHOW CREATE PROCEDURE` and `INFORMATION_SCHEMA.VIEWS`) omits the statement-terminating semicolon `;` at the end of the returned definition (e.g. ending at `$function$` instead of `$function$;`).
+  * **Consistent Complete DDL:** All extracted stored functions, stored procedures, views, and triggers are now normalized to end cleanly with `;` without duplicating existing semicolons or altering placeholder comments—making every script immediately ready to edit, save, or copy into migration files.
+* **Overloaded PostgreSQL Function & Procedure Disambiguation:**
+  * Queries `pg_get_function_identity_arguments(p.oid)` so overloaded PostgreSQL routines sharing the same name with different parameter signatures (e.g. `my_func(integer)` and `my_func(text)`) are each preserved in the dependency tree instead of overwriting one another.
+* **Unit Tests (`DependencyGraphPanelTest`):** Added test coverage validating PostgreSQL `$function$;` semicolon normalization, idempotency, and placeholder comment handling.
 
 ---
 

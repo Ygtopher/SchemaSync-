@@ -613,7 +613,7 @@ public class DependencyGraphPanel extends JPanel {
                             triggerDependencies.get(trigName).add(targetTable);
                             try {
                                 String action = rs.getString("ACTION_STATEMENT");
-                                if (action != null) objectDefinitions.put("Trigger: " + trigName, action);
+                                if (action != null) objectDefinitions.put("Trigger: " + trigName, ensureTrailingSemicolon(action));
                             } catch (Exception ignored) {}
 
                             String matchedTable = findCaseInsensitiveMatch(targetTable, allTables);
@@ -636,7 +636,7 @@ public class DependencyGraphPanel extends JPanel {
                                 String formattedViewDef = def.trim().toUpperCase().startsWith("CREATE")
                                         ? def
                                         : "CREATE OR REPLACE VIEW " + viewMatch + " AS\n" + def;
-                                objectDefinitions.put("View: " + viewMatch, formattedViewDef);
+                                objectDefinitions.put("View: " + viewMatch, ensureTrailingSemicolon(formattedViewDef));
                                 String defLower = def.toLowerCase();
                                 for (String tName : allTables) {
                                     if (tName.equalsIgnoreCase(viewName)) continue;
@@ -669,7 +669,11 @@ public class DependencyGraphPanel extends JPanel {
                         }
 
                         String def = rs.getString("ROUTINE_DEFINITION");
-                        if (def == null) def = "-- Routine definition not provided by INFORMATION_SCHEMA";
+                        if (def == null) {
+                            def = "-- Routine definition not provided by INFORMATION_SCHEMA";
+                        } else {
+                            def = ensureTrailingSemicolon(def);
+                        }
 
                         if (routName != null) {
                             boolean isFunc = "FUNCTION".equalsIgnoreCase(rType);
@@ -733,52 +737,63 @@ public class DependencyGraphPanel extends JPanel {
                 // 6. PostgreSQL pg_proc extraction: gets full executable CREATE OR REPLACE FUNCTION DDL
                 try (Statement stmt = conn.createStatement()) {
                     String pgProcSql = "SELECT p.proname, n.nspname, " +
+                            "pg_get_function_identity_arguments(p.oid) AS arg_sig, " +
                             "CASE WHEN p.prokind = 'p' THEN 'PROCEDURE' ELSE 'FUNCTION' END AS r_type, " +
                             "pg_get_functiondef(p.oid) AS full_def, p.prosrc AS body_src " +
                             "FROM pg_proc p " +
                             "JOIN pg_namespace n ON n.oid = p.pronamespace " +
                             "WHERE n.nspname NOT IN ('pg_catalog', 'information_schema', 'pg_toast') " +
                             "AND p.prokind IN ('f', 'p') " +
-                            "ORDER BY n.nspname, p.proname";
+                            "ORDER BY n.nspname, p.proname, p.oid";
+                    Set<String> seenPgFuncs = new HashSet<>();
+                    Set<String> seenPgProcs = new HashSet<>();
                     try (ResultSet rs = stmt.executeQuery(pgProcSql)) {
                         while (rs.next()) {
                             String proname = rs.getString("proname");
+                            String argSig = rs.getString("arg_sig");
                             String rType = rs.getString("r_type");
                             String fullDef = rs.getString("full_def");
                             String bodySrc = rs.getString("body_src");
-                            String def = (fullDef != null && !fullDef.trim().isEmpty()) ? fullDef : bodySrc;
+                            String rawDef = (fullDef != null && !fullDef.trim().isEmpty()) ? fullDef : bodySrc;
+                            String def = ensureTrailingSemicolon(rawDef);
 
                             if (proname != null && def != null) {
                                 boolean isProc = "PROCEDURE".equalsIgnoreCase(rType);
                                 String defLower = def.toLowerCase();
 
                                 if (isProc) {
-                                    if (!allProcedures.contains(proname)) allProcedures.add(proname);
-                                    procedureDependencies.putIfAbsent(proname, new ArrayList<>());
-                                    objectDefinitions.put("Procedure: " + proname, def);
+                                    String displayName = seenPgProcs.add(proname)
+                                            ? proname
+                                            : proname + "(" + (argSig != null ? argSig : "") + ")";
+                                    if (!allProcedures.contains(displayName)) allProcedures.add(displayName);
+                                    procedureDependencies.putIfAbsent(displayName, new ArrayList<>());
+                                    objectDefinitions.put("Procedure: " + displayName, def);
 
                                     for (String tName : allTables) {
                                         if (Pattern.compile("\\b" + Pattern.quote(tName.toLowerCase()) + "\\b").matcher(defLower).find()) {
-                                            if (!procedureDependencies.get(proname).contains(tName)) {
-                                                procedureDependencies.get(proname).add(tName);
+                                            if (!procedureDependencies.get(displayName).contains(tName)) {
+                                                procedureDependencies.get(displayName).add(tName);
                                             }
-                                            if (!tableUsedByProcedures.get(tName).contains(proname)) {
-                                                tableUsedByProcedures.get(tName).add(proname);
+                                            if (!tableUsedByProcedures.get(tName).contains(displayName)) {
+                                                tableUsedByProcedures.get(tName).add(displayName);
                                             }
                                         }
                                     }
                                 } else {
-                                    if (!allFunctions.contains(proname)) allFunctions.add(proname);
-                                    functionDependencies.putIfAbsent(proname, new ArrayList<>());
-                                    objectDefinitions.put("Function: " + proname, def);
+                                    String displayName = seenPgFuncs.add(proname)
+                                            ? proname
+                                            : proname + "(" + (argSig != null ? argSig : "") + ")";
+                                    if (!allFunctions.contains(displayName)) allFunctions.add(displayName);
+                                    functionDependencies.putIfAbsent(displayName, new ArrayList<>());
+                                    objectDefinitions.put("Function: " + displayName, def);
 
                                     for (String tName : allTables) {
                                         if (Pattern.compile("\\b" + Pattern.quote(tName.toLowerCase()) + "\\b").matcher(defLower).find()) {
-                                            if (!functionDependencies.get(proname).contains(tName)) {
-                                                functionDependencies.get(proname).add(tName);
+                                            if (!functionDependencies.get(displayName).contains(tName)) {
+                                                functionDependencies.get(displayName).add(tName);
                                             }
-                                            if (!tableUsedByFunctions.get(tName).contains(proname)) {
-                                                tableUsedByFunctions.get(tName).add(proname);
+                                            if (!tableUsedByFunctions.get(tName).contains(displayName)) {
+                                                tableUsedByFunctions.get(tName).add(displayName);
                                             }
                                         }
                                     }
@@ -798,7 +813,8 @@ public class DependencyGraphPanel extends JPanel {
                                 String proname = rsOld.getString("proname");
                                 String fullDef = rsOld.getString("full_def");
                                 String bodySrc = rsOld.getString("body_src");
-                                String def = (fullDef != null && !fullDef.trim().isEmpty()) ? fullDef : bodySrc;
+                                String rawDef = (fullDef != null && !fullDef.trim().isEmpty()) ? fullDef : bodySrc;
+                                String def = ensureTrailingSemicolon(rawDef);
                                 if (proname != null && def != null) {
                                     if (!allFunctions.contains(proname)) allFunctions.add(proname);
                                     functionDependencies.putIfAbsent(proname, new ArrayList<>());
@@ -816,7 +832,7 @@ public class DependencyGraphPanel extends JPanel {
                         if (rs.next()) {
                             String createSql = rs.getString(3);
                             if (createSql != null && !createSql.isEmpty()) {
-                                objectDefinitions.put("Function: " + fName, createSql);
+                                objectDefinitions.put("Function: " + fName, ensureTrailingSemicolon(createSql));
                             }
                         }
                     } catch (Exception ignored) {}
@@ -827,7 +843,7 @@ public class DependencyGraphPanel extends JPanel {
                         if (rs.next()) {
                             String createSql = rs.getString(3);
                             if (createSql != null && !createSql.isEmpty()) {
-                                objectDefinitions.put("Procedure: " + pName, createSql);
+                                objectDefinitions.put("Procedure: " + pName, ensureTrailingSemicolon(createSql));
                             }
                         }
                     } catch (Exception ignored) {}
@@ -952,6 +968,23 @@ public class DependencyGraphPanel extends JPanel {
             }
         };
         worker.execute();
+    }
+
+    /**
+     * Ensures executable SQL DDL (such as PostgreSQL pg_get_functiondef output ending in `$function$`,
+     * MySQL SHOW CREATE ROUTINE, or CREATE OR REPLACE VIEW) ends with a terminating semicolon `;`.
+     */
+    public static String ensureTrailingSemicolon(String ddl) {
+        if (ddl == null) return null;
+        String trimmed = ddl.stripTrailing();
+        if (trimmed.isEmpty() || trimmed.endsWith(";")) {
+            return trimmed;
+        }
+        // Leave single-line informational placeholder comments untouched
+        if (trimmed.startsWith("--") && !trimmed.contains("\n")) {
+            return trimmed;
+        }
+        return trimmed + ";";
     }
 
     private String findCaseInsensitiveMatch(String target, List<String> list) {
