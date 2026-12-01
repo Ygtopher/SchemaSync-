@@ -175,4 +175,83 @@ public class DependencyGraphPanelTest {
             assertEquals(0, rs.getInt(1));
         }
     }
+
+    @Test
+    void testCtrlFFindBarSearchNavigationAndWrapAround() {
+        String funcDdl = "CREATE OR REPLACE FUNCTION calc_order_total(order_id INT)\n"
+                + "RETURNS NUMERIC AS $$\n"
+                + "DECLARE\n"
+                + "    total NUMERIC := 0;\n"
+                + "BEGIN\n"
+                + "    SELECT SUM(amount) INTO total FROM orders WHERE id = order_id;\n"
+                + "    RETURN COALESCE(total, 0);\n"
+                + "END;\n"
+                + "$$ LANGUAGE plpgsql;";
+        panel.addFunctionForTesting("calc_order_total", funcDdl);
+        panel.loadObjectIntoEditor("Function: calc_order_total");
+
+        assertNotNull(panel.getFindBar());
+        assertFalse(panel.getFindBar().isVisible(), "Find bar should start hidden");
+
+        // Trigger Ctrl+F action
+        panel.openEditorFind();
+        assertTrue(panel.getFindBar().isVisible(), "Find bar should open when a function is selected");
+
+        // Type query 'total' (appears 4 times: calc_order_total, total NUMERIC, INTO total, COALESCE(total, 0))
+        panel.getFindBar().getSearchField().setText("total");
+        assertEquals("1 / 4", panel.getFindBar().getMatchCountLabel().getText());
+        assertEquals("total", panel.getEditorArea().getSelectedText());
+
+        // Navigate Next through all matches and verify wrap-around
+        assertTrue(panel.getFindBar().findNext());
+        assertEquals("2 / 4", panel.getFindBar().getMatchCountLabel().getText());
+        assertTrue(panel.getFindBar().findNext());
+        assertEquals("3 / 4", panel.getFindBar().getMatchCountLabel().getText());
+        assertTrue(panel.getFindBar().findNext());
+        assertEquals("4 / 4", panel.getFindBar().getMatchCountLabel().getText());
+        assertTrue(panel.getFindBar().findNext());
+        assertEquals("1 / 4", panel.getFindBar().getMatchCountLabel().getText());
+
+        // Navigate Previous wraps back to last match
+        assertTrue(panel.getFindBar().findPrevious());
+        assertEquals("4 / 4", panel.getFindBar().getMatchCountLabel().getText());
+
+        // Match Case toggle
+        panel.getFindBar().getMatchCaseBox().setSelected(true);
+        panel.getFindBar().getSearchField().setText("TOTAL");
+        assertEquals("No matches", panel.getFindBar().getMatchCountLabel().getText());
+
+        // Regex toggle & invalid regex safety ('order_total', 'order_id' param, 'order_id' WHERE)
+        panel.getFindBar().getMatchCaseBox().setSelected(false);
+        panel.getFindBar().getRegexBox().setSelected(true);
+        panel.getFindBar().getSearchField().setText("order_\\w+");
+        assertEquals("1 / 3", panel.getFindBar().getMatchCountLabel().getText());
+
+        panel.getFindBar().getSearchField().setText("[unclosed");
+        assertEquals("Bad regex", panel.getFindBar().getMatchCountLabel().getText());
+
+        // Close clears state and hides bar
+        panel.getFindBar().closeFindBar();
+        assertFalse(panel.getFindBar().isVisible());
+        assertEquals("", panel.getFindBar().getMatchCountLabel().getText());
+    }
+
+    @Test
+    void testFindBarPrefillsSelectionAndRefreshesOnObjectSwitch() {
+        panel.addFunctionForTesting("fn_one", "SELECT alpha, beta FROM users WHERE alpha > 0;");
+        panel.addFunctionForTesting("fn_two", "SELECT alpha FROM orders;");
+        panel.loadObjectIntoEditor("Function: fn_one");
+
+        // Select 'alpha' in editor before opening Ctrl+F
+        int idx = panel.getEditorArea().getText().indexOf("alpha");
+        panel.getEditorArea().select(idx, idx + 5);
+
+        panel.openEditorFind();
+        assertEquals("alpha", panel.getFindBar().getSearchField().getText());
+        assertEquals("1 / 2", panel.getFindBar().getMatchCountLabel().getText());
+
+        // Switch to second function while find bar stays open -> count updates automatically
+        panel.loadObjectIntoEditor("Function: fn_two");
+        assertEquals("1 / 1", panel.getFindBar().getMatchCountLabel().getText());
+    }
 }

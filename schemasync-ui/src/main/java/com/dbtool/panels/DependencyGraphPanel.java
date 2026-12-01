@@ -1,6 +1,7 @@
 package com.dbtool.panels;
 
 import com.dbtool.DatabaseManager;
+import com.dbtool.ui.components.EditorFindBar;
 import com.dbtool.util.ThemeManager;
 import org.fife.ui.rsyntaxtextarea.RSyntaxTextArea;
 import org.fife.ui.rsyntaxtextarea.SyntaxConstants;
@@ -54,10 +55,12 @@ public class DependencyGraphPanel extends JPanel {
     private JSplitPane splitPane;
     private RSyntaxTextArea editorArea;
     private RTextScrollPane editorScrollPane;
+    private EditorFindBar findBar;
     private JLabel editorTitleLabel;
     private JLabel editorTypeBadge;
     private JButton saveBtn;
     private JButton revertBtn;
+    private JButton findBtn;
     private JButton copyBtn;
     private JButton popoutBtn;
     private JLabel editorStatusBanner;
@@ -166,6 +169,17 @@ public class DependencyGraphPanel extends JPanel {
         splitPane.setResizeWeight(0.32);
         splitPane.setContinuousLayout(true);
         add(splitPane, BorderLayout.CENTER);
+
+        // Global Ctrl+F shortcut across the entire Schema Dependencies tab:
+        // opens inline editor search when an object is selected, otherwise focuses the tree filter.
+        KeyStroke ctrlF = KeyStroke.getKeyStroke(KeyEvent.VK_F, Toolkit.getDefaultToolkit().getMenuShortcutKeyMaskEx());
+        getInputMap(JComponent.WHEN_ANCESTOR_OF_FOCUSED_COMPONENT).put(ctrlF, "openSmartFind");
+        getActionMap().put("openSmartFind", new AbstractAction() {
+            @Override
+            public void actionPerformed(ActionEvent e) {
+                openEditorFind();
+            }
+        });
     }
 
     /**
@@ -211,7 +225,7 @@ public class DependencyGraphPanel extends JPanel {
         titlePanel.add(editorTypeBadge);
         headerBar.add(titlePanel, BorderLayout.WEST);
 
-        // Action Buttons: Save & Apply, Revert, Copy, Pop-out
+        // Action Buttons: Save & Apply, Revert, Find, Copy, Pop-out
         JPanel actionPanel = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 0));
 
         saveBtn = new JButton("💾 Save & Apply");
@@ -224,6 +238,10 @@ public class DependencyGraphPanel extends JPanel {
         revertBtn = new JButton("🔄 Revert");
         revertBtn.setToolTipText("Revert unsaved changes back to current database definition");
         revertBtn.addActionListener(e -> revertCurrentDefinition());
+
+        findBtn = new JButton("🔍 Find");
+        findBtn.setToolTipText("Search inside the selected definition (Ctrl+F)");
+        findBtn.addActionListener(e -> openEditorFind());
 
         copyBtn = new JButton("📋 Copy");
         copyBtn.setToolTipText("Copy DDL script to system clipboard");
@@ -239,6 +257,7 @@ public class DependencyGraphPanel extends JPanel {
 
         actionPanel.add(saveBtn);
         actionPanel.add(revertBtn);
+        actionPanel.add(findBtn);
         actionPanel.add(copyBtn);
         actionPanel.add(popoutBtn);
         headerBar.add(actionPanel, BorderLayout.EAST);
@@ -266,13 +285,21 @@ public class DependencyGraphPanel extends JPanel {
             }
         });
 
+        // Inline Ctrl+F Find Bar docked directly above the editor
+        findBar = new EditorFindBar(editorArea);
+        findBar.installShortcuts(editorContentPanel);
+
         editorScrollPane = new RTextScrollPane(editorArea);
         editorScrollPane.setLineNumbersEnabled(true);
         editorScrollPane.setFoldIndicatorEnabled(true);
-        editorContentPanel.add(editorScrollPane, BorderLayout.CENTER);
+
+        JPanel editorCenterWrapper = new JPanel(new BorderLayout());
+        editorCenterWrapper.add(findBar, BorderLayout.NORTH);
+        editorCenterWrapper.add(editorScrollPane, BorderLayout.CENTER);
+        editorContentPanel.add(editorCenterWrapper, BorderLayout.CENTER);
 
         // Status Feedback Banner
-        editorStatusBanner = new JLabel("💡 Tip: Press Ctrl+S or click 'Save & Apply' to execute DDL against the database.");
+        editorStatusBanner = new JLabel("💡 Tip: Press Ctrl+F to search inside this definition, or Ctrl+S / 'Save & Apply' to execute DDL.");
         editorStatusBanner.setFont(editorStatusBanner.getFont().deriveFont(Font.PLAIN, 11f));
         editorStatusBanner.setForeground(ThemeManager.getMutedTextColor());
         editorStatusBanner.setBorder(new EmptyBorder(4, 6, 2, 6));
@@ -366,10 +393,26 @@ public class DependencyGraphPanel extends JPanel {
             saveBtn.setEnabled(false);
         }
 
-        editorStatusBanner.setText("💡 Tip: Press Ctrl+S or click 'Save & Apply' to execute DDL against the database.");
+        editorStatusBanner.setText("💡 Tip: Press Ctrl+F to search inside this definition, or Ctrl+S / 'Save & Apply' to execute DDL.");
         editorStatusBanner.setForeground(ThemeManager.getMutedTextColor());
 
         cl.show((JPanel) splitPane.getRightComponent(), "EDITOR");
+        if (findBar != null) {
+            findBar.refreshIfOpen();
+        }
+    }
+
+    /**
+     * Opens the inline Find Bar for the currently selected object's definition (Ctrl+F),
+     * or focuses the top object filter field if no object is currently selected.
+     */
+    public void openEditorFind() {
+        if (currentSelectedKey != null && findBar != null) {
+            findBar.openFindBar();
+        } else if (searchField != null) {
+            searchField.requestFocusInWindow();
+            searchField.selectAll();
+        }
     }
 
     /**
@@ -1097,13 +1140,20 @@ public class DependencyGraphPanel extends JPanel {
         popoutArea.setText(definition);
         popoutArea.setCaretPosition(0);
 
+        EditorFindBar popoutFindBar = new EditorFindBar(popoutArea);
+        popoutFindBar.installShortcuts(dialog.getRootPane());
+
         RTextScrollPane scroll = new RTextScrollPane(popoutArea);
         scroll.setLineNumbersEnabled(true);
         scroll.setFoldIndicatorEnabled(true);
-        dialog.add(scroll, BorderLayout.CENTER);
+
+        JPanel popoutCenter = new JPanel(new BorderLayout());
+        popoutCenter.add(popoutFindBar, BorderLayout.NORTH);
+        popoutCenter.add(scroll, BorderLayout.CENTER);
+        dialog.add(popoutCenter, BorderLayout.CENTER);
 
         // Feedback Banner
-        JLabel dialogStatusLabel = new JLabel("💡 Press Ctrl+S or click 'Save & Apply' to execute changes directly in database.");
+        JLabel dialogStatusLabel = new JLabel("💡 Press Ctrl+F to search, or Ctrl+S / 'Save & Apply' to execute changes directly in database.");
         dialogStatusLabel.setBorder(new EmptyBorder(4, 12, 4, 12));
         dialogStatusLabel.setFont(dialogStatusLabel.getFont().deriveFont(Font.PLAIN, 11f));
         dialogStatusLabel.setForeground(ThemeManager.getMutedTextColor());
@@ -1182,6 +1232,10 @@ public class DependencyGraphPanel extends JPanel {
             }
         });
 
+        JButton popoutFindBtn = new JButton("🔍 Find");
+        popoutFindBtn.setToolTipText("Search inside this definition (Ctrl+F)");
+        popoutFindBtn.addActionListener(e -> popoutFindBar.openFindBar());
+
         JButton popoutCopyBtn = new JButton("📋 Copy");
         popoutCopyBtn.addActionListener(e -> {
             Toolkit.getDefaultToolkit().getSystemClipboard().setContents(new StringSelection(popoutArea.getText()), null);
@@ -1193,6 +1247,7 @@ public class DependencyGraphPanel extends JPanel {
         closeBtn.addActionListener(e -> dialog.dispose());
 
         btnPanel.add(popoutSaveBtn);
+        btnPanel.add(popoutFindBtn);
         btnPanel.add(popoutCopyBtn);
         btnPanel.add(closeBtn);
         bottomPanel.add(btnPanel, BorderLayout.SOUTH);
@@ -1215,6 +1270,7 @@ public class DependencyGraphPanel extends JPanel {
     public Map<String, List<String>> getFunctionDependencies() { return Collections.unmodifiableMap(functionDependencies); }
     public Map<String, List<String>> getTableUsedByFunctions() { return Collections.unmodifiableMap(tableUsedByFunctions); }
     public RSyntaxTextArea getEditorArea() { return editorArea; }
+    public EditorFindBar getFindBar() { return findBar; }
     public JButton getSaveBtn() { return saveBtn; }
     public JTree getTree() { return tree; }
     public String getCurrentSelectedKey() { return currentSelectedKey; }

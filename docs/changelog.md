@@ -1,8 +1,31 @@
 # SchemaSync Changelog & Version History
 
-**Current Version:** 2.4.7  
+**Current Version:** 2.4.8  
 **Author:** NSENGIYUMVA Christophe  
 *Copyright © 2026 NSENGIYUMVA Christophe. All rights reserved.*
+
+---
+
+## [v2.4.8] - 2026-12-01
+### Inline Ctrl+F Find Bar in Schema Dependencies & Detailed Automated Release Notes
+
+#### 🔍 New Feature: Inline Ctrl+F Search inside Selected Functions, Views, Procedures, Triggers & Tables (`EditorFindBar`, `DependencyGraphPanel`)
+* **Instant Ctrl+F Activation Everywhere in Schema Dependencies:** Pressing **Ctrl+F** (or **Cmd+F** on macOS) — whether focused in the dependency tree on the left or inside the SQL editor on the right — immediately opens a sleek inline Find Bar docked above the definition editor (or focuses the top object filter if no object is selected yet). Also accessible via the new **`🔍 Find`** toolbar button.
+* **Live Highlight-All & Match Counter:** Highlights every occurrence in the currently selected function/definition in real time using `RSyntaxTextArea`'s `SearchEngine` and displays an accurate live match counter (e.g. `2 / 7` or `No matches`).
+* **Fast Keyboard Navigation & Wrap-Around:**
+  * **Enter / F3** (`▼`) jumps to the next match and wraps seamlessly back to the top at the end of long functions.
+  * **Shift+Enter / Shift+F3** (`▲`) jumps to the previous match with wrap-around.
+  * **Esc** (`✕`) closes the Find Bar, clears search highlights, and returns keyboard focus directly to the SQL editor.
+* **Smart Search Options:**
+  * **`Aa` Match Case** toggle for case-sensitive identifier search.
+  * **`.*` Regex** toggle with graceful `Bad regex` validation feedback for pattern-based searches.
+  * **Selection Auto-Fill:** Highlighting text in a function and pressing **Ctrl+F** automatically pre-populates the search box with your selection.
+  * **Live Sync Across Object Switches:** Keeping the Find Bar open while clicking different functions, views, or procedures in the tree automatically re-runs the search and updates match counts for the newly selected object.
+* **Pop-out Editor Parity:** The detached modal **Pop-out Editor** dialog now includes the exact same **Ctrl+F** Find Bar and **`🔍 Find`** button.
+
+#### 📝 Release Engineering & Auto-Updater Improvements
+* **Detailed GitHub & In-App Release Notes (`.github/workflows/release.yml`):** Release pipelines now automatically extract the full detailed version changelog section from `docs/changelog.md` and publish it as the GitHub Release body (eliminating bare/duplicated `Full Changelog:` compare links in the in-app update dialog).
+* **Automated Test Coverage (`DependencyGraphPanelTest`):** Added unit tests covering `Ctrl+F` opening, live match counting, Next/Previous wrap-around navigation, Match Case, Regex & invalid regex safety, selection auto-fill, and live refresh on object switch.
 
 ---
 
