@@ -1104,7 +1104,9 @@ public class UpdateChecker {
                 }
             }
 
-            if (!patchEntries.containsKey("com/dbtool/Main.class")) {
+            boolean hasCoreClasses = patchEntries.keySet().stream().anyMatch(k -> k.startsWith("com/dbtool/core/"));
+            if (!patchEntries.containsKey("com/dbtool/Main.class") || !hasCoreClasses) {
+                // Reject incomplete patch JARs that are missing either UI Main or schemasync-core classes
                 return false;
             }
 
@@ -1250,6 +1252,83 @@ public class UpdateChecker {
      * Swaps the pre-staged updated binary(s) into place and restarts SchemaSync in ~1 second
      * without launching any installer wizard.
      */
+    /**
+     * Generates the Windows batch script for atomic in-place binary replacement and relaunch.
+     * Uses `(goto) 2>nul & del "%~f0" & exit /b 0` to self-delete cleanly without ever triggering
+     * "The batch file cannot be found." in cmd.exe.
+     */
+    public static String buildWindowsInstantUpdateBatch(Map<File, File> stagedMap, boolean autoRestart) {
+        StringBuilder batch = new StringBuilder();
+        batch.append("@echo off\r\n");
+        batch.append("setlocal enabledelayedexpansion\r\n");
+        batch.append("cd /d \"%TEMP%\" >nul 2>&1\r\n");
+        batch.append("timeout /t 1 /nobreak >nul\r\n");
+
+        // Permission pre-check: verify write access to each target directory
+        batch.append("set \"NEED_ELEVATION=0\"\r\n");
+        for (File target : stagedMap.keySet()) {
+            File parentDir = target.getParentFile();
+            String dirPath = parentDir != null ? parentDir.getAbsolutePath() : "C:\\";
+            String testFile = dirPath + "\\__perm_chk_" + Math.abs(target.hashCode()) + ".tmp";
+            batch.append("copy /y nul \"").append(testFile).append("\" >nul 2>&1\r\n");
+            batch.append("if errorlevel 1 (\r\n");
+            batch.append("    set \"NEED_ELEVATION=1\"\r\n");
+            batch.append(") else (\r\n");
+            batch.append("    del \"").append(testFile).append("\" >nul 2>&1\r\n");
+            batch.append(")\r\n");
+        }
+        batch.append("if \"!NEED_ELEVATION!\"==\"1\" (\r\n");
+        batch.append("    powershell -NoProfile -ExecutionPolicy Bypass -Command \"Start-Process -FilePath cmd.exe -ArgumentList '/c \\\"\\\"%~f0\\\"\\\"' -Verb RunAs\"\r\n");
+        batch.append("    exit /b 0\r\n");
+        batch.append(")\r\n");
+
+        File primaryLaunchTarget = null;
+        for (Map.Entry<File, File> entry : stagedMap.entrySet()) {
+            File target = entry.getKey();
+            File staged = entry.getValue();
+            if (primaryLaunchTarget == null || target.getName().toLowerCase().endsWith(".jar")) {
+                primaryLaunchTarget = target;
+            }
+            batch.append("set RETRIES=0\r\n");
+            batch.append(":retry_").append(Math.abs(target.hashCode())).append("\r\n");
+            batch.append("copy /y \"").append(staged.getAbsolutePath()).append("\" \"").append(target.getAbsolutePath()).append("\" >nul 2>&1\r\n");
+            batch.append("if errorlevel 1 (\r\n");
+            batch.append("    timeout /t 1 /nobreak >nul\r\n");
+            batch.append("    set /a RETRIES+=1\r\n");
+            batch.append("    if !RETRIES! lss 15 goto retry_").append(Math.abs(target.hashCode())).append("\r\n");
+            batch.append("    powershell -NoProfile -ExecutionPolicy Bypass -Command \"Start-Process -FilePath cmd.exe -ArgumentList '/c \\\"\\\"%~f0\\\"\\\"' -Verb RunAs\"\r\n");
+            batch.append("    exit /b 0\r\n");
+            batch.append(")\r\n");
+            batch.append("del /f /q \"").append(staged.getAbsolutePath()).append("\" >nul 2>&1\r\n");
+        }
+
+        if (autoRestart && primaryLaunchTarget != null) {
+            File siblingExe = new File(primaryLaunchTarget.getParentFile(), "SchemaSync.exe");
+            if (getRunningExeFile() != null && siblingExe.exists()) {
+                batch.append("start \"\" \"").append(siblingExe.getAbsolutePath()).append("\"\r\n");
+            } else if (primaryLaunchTarget.getName().toLowerCase().endsWith(".jar")) {
+                String javaBin = System.getProperty("java.home") + File.separator + "bin" + File.separator + "javaw.exe";
+                if (!new File(javaBin).exists()) {
+                    javaBin = System.getProperty("java.home") + File.separator + "bin" + File.separator + "java.exe";
+                }
+                if (!new File(javaBin).exists()) javaBin = "javaw";
+                batch.append("start \"\" \"").append(javaBin).append("\" -Duser.timezone=UTC -jar \"")
+                     .append(primaryLaunchTarget.getAbsolutePath()).append("\"\r\n");
+            } else {
+                batch.append("start \"\" \"").append(primaryLaunchTarget.getAbsolutePath()).append("\"\r\n");
+            }
+        }
+        batch.append("(goto) 2>nul & del /f /q \"%~f0\" & exit /b 0\r\n");
+        return batch.toString();
+    }
+
+    private static void launchWindowsUpdateBatch(File updateBatch) throws Exception {
+        new ProcessBuilder(
+                "cmd.exe", "/c", "start", "\"SchemaSync Updater\"", "/min",
+                "cmd.exe", "/c", "\"" + updateBatch.getAbsolutePath() + "\""
+        ).start();
+    }
+
     private static void applyStagedMapAndRestart(Map<File, File> stagedMap, String tagName,
                                                  boolean autoRestart, JDialog dlg) throws Exception {
         boolean isWin = System.getProperty("os.name", "").toLowerCase().contains("win");
@@ -1258,68 +1337,9 @@ public class UpdateChecker {
 
         if (isWin) {
             File updateBatch = new File(tempDir, "instant_update_restart.bat");
-            StringBuilder batch = new StringBuilder();
-            batch.append("@echo off\r\n");
-            batch.append("setlocal enabledelayedexpansion\r\n");
-            batch.append("timeout /t 1 /nobreak >nul\r\n");
-
-            // Permission pre-check: verify write access to each target directory
-            batch.append("set \"NEED_ELEVATION=0\"\r\n");
-            for (File target : stagedMap.keySet()) {
-                File parentDir = target.getParentFile();
-                String dirPath = parentDir != null ? parentDir.getAbsolutePath() : "C:\\";
-                String testFile = dirPath + "\\__perm_chk_" + Math.abs(target.hashCode()) + ".tmp";
-                batch.append("copy /y nul \"").append(testFile).append("\" >nul 2>&1\r\n");
-                batch.append("if errorlevel 1 (\r\n");
-                batch.append("    set \"NEED_ELEVATION=1\"\r\n");
-                batch.append(") else (\r\n");
-                batch.append("    del \"").append(testFile).append("\" >nul 2>&1\r\n");
-                batch.append(")\r\n");
-            }
-            batch.append("if \"!NEED_ELEVATION!\"==\"1\" (\r\n");
-            batch.append("    powershell -NoProfile -ExecutionPolicy Bypass -Command \"Start-Process -FilePath cmd.exe -ArgumentList '/c \\\"\\\"%~f0\\\"\\\"' -Verb RunAs\"\r\n");
-            batch.append("    exit /b\r\n");
-            batch.append(")\r\n");
-
-            File primaryLaunchTarget = null;
-            for (Map.Entry<File, File> entry : stagedMap.entrySet()) {
-                File target = entry.getKey();
-                File staged = entry.getValue();
-                if (primaryLaunchTarget == null || target.getName().toLowerCase().endsWith(".jar")) {
-                    primaryLaunchTarget = target;
-                }
-                batch.append("set RETRIES=0\r\n");
-                batch.append(":retry_").append(Math.abs(target.hashCode())).append("\r\n");
-                batch.append("copy /y \"").append(staged.getAbsolutePath()).append("\" \"").append(target.getAbsolutePath()).append("\" >nul 2>&1\r\n");
-                batch.append("if errorlevel 1 (\r\n");
-                batch.append("    timeout /t 1 /nobreak >nul\r\n");
-                batch.append("    set /a RETRIES+=1\r\n");
-                batch.append("    if !RETRIES! lss 15 goto retry_").append(Math.abs(target.hashCode())).append("\r\n");
-                batch.append("    powershell -NoProfile -ExecutionPolicy Bypass -Command \"Start-Process -FilePath cmd.exe -ArgumentList '/c \\\"\\\"%~f0\\\"\\\"' -Verb RunAs\"\r\n");
-                batch.append("    exit /b\r\n");
-                batch.append(")\r\n");
-            }
-
-            if (autoRestart && primaryLaunchTarget != null) {
-                File siblingExe = new File(primaryLaunchTarget.getParentFile(), "SchemaSync.exe");
-                if (getRunningExeFile() != null && siblingExe.exists()) {
-                    batch.append("start \"\" \"").append(siblingExe.getAbsolutePath()).append("\"\r\n");
-                } else if (primaryLaunchTarget.getName().toLowerCase().endsWith(".jar")) {
-                    String javaBin = System.getProperty("java.home") + File.separator + "bin" + File.separator + "javaw.exe";
-                    if (!new File(javaBin).exists()) {
-                        javaBin = System.getProperty("java.home") + File.separator + "bin" + File.separator + "java.exe";
-                    }
-                    if (!new File(javaBin).exists()) javaBin = "javaw";
-                    batch.append("start \"\" \"").append(javaBin).append("\" -Duser.timezone=UTC -jar \"")
-                         .append(primaryLaunchTarget.getAbsolutePath()).append("\"\r\n");
-                } else {
-                    batch.append("start \"\" \"").append(primaryLaunchTarget.getAbsolutePath()).append("\"\r\n");
-                }
-            }
-            batch.append("del \"%~f0\" >nul 2>&1\r\n");
-
-            Files.write(updateBatch.toPath(), batch.toString().getBytes(StandardCharsets.UTF_8));
-            new ProcessBuilder("cmd.exe", "/c", "start", "\"\"", "/min", updateBatch.getAbsolutePath()).start();
+            String batch = buildWindowsInstantUpdateBatch(stagedMap, autoRestart);
+            Files.write(updateBatch.toPath(), batch.getBytes(StandardCharsets.UTF_8));
+            launchWindowsUpdateBatch(updateBatch);
             Thread.sleep(300);
             System.exit(0);
         } else {
@@ -1413,11 +1433,12 @@ public class UpdateChecker {
 
             String batchContent = "@echo off\r\n"
                     + "setlocal enabledelayedexpansion\r\n"
+                    + "cd /d \"%TEMP%\" >nul 2>&1\r\n"
                     + "timeout /t 1 /nobreak >nul\r\n"
                     + "copy /y nul \"" + testFile + "\" >nul 2>&1\r\n"
                     + "if errorlevel 1 (\r\n"
                     + "    powershell -NoProfile -ExecutionPolicy Bypass -Command \"Start-Process -FilePath cmd.exe -ArgumentList '/c \\\"\\\"%~f0\\\"\\\"' -Verb RunAs\"\r\n"
-                    + "    exit /b\r\n"
+                    + "    exit /b 0\r\n"
                     + ") else (\r\n"
                     + "    del \"" + testFile + "\" >nul 2>&1\r\n"
                     + ")\r\n"
@@ -1429,13 +1450,13 @@ public class UpdateChecker {
                     + "    set /a RETRIES+=1\r\n"
                     + "    if !RETRIES! lss 15 goto retry\r\n"
                     + "    powershell -NoProfile -ExecutionPolicy Bypass -Command \"Start-Process -FilePath cmd.exe -ArgumentList '/c \\\"\\\"%~f0\\\"\\\"' -Verb RunAs\"\r\n"
-                    + "    exit /b\r\n"
+                    + "    exit /b 0\r\n"
                     + ")\r\n"
                     + "start \"\" \"" + javaBin + "\" -Duser.timezone=UTC -jar \"" + targetJar.getAbsolutePath() + "\"\r\n"
-                    + "del \"%~f0\" >nul 2>&1\r\n";
+                    + "(goto) 2>nul & del /f /q \"%~f0\" & exit /b 0\r\n";
 
             Files.write(updateBatch.toPath(), batchContent.getBytes(StandardCharsets.UTF_8));
-            new ProcessBuilder("cmd.exe", "/c", "start", "\"\"", "/min", updateBatch.getAbsolutePath()).start();
+            launchWindowsUpdateBatch(updateBatch);
             Thread.sleep(400);
             System.exit(0);
 
@@ -1466,6 +1487,7 @@ public class UpdateChecker {
 
             String batchContent = "@echo off\r\n"
                     + "setlocal enabledelayedexpansion\r\n"
+                    + "cd /d \"%TEMP%\" >nul 2>&1\r\n"
                     + "timeout /t 1 /nobreak >nul\r\n"
                     + "powershell -NoProfile -ExecutionPolicy Bypass -Command \"Start-Process -FilePath '" + downloadedFile.getAbsolutePath() + "' -ArgumentList '/SILENT /FORCECLOSEAPPLICATIONS /SUPPRESSMSGBOXES' -Verb RunAs -Wait\"\r\n"
                     + "timeout /t 1 /nobreak >nul\r\n"
@@ -1477,10 +1499,10 @@ public class UpdateChecker {
                     + ") else if exist \"%LOCALAPPDATA%\\Programs\\SchemaSync\\SchemaSync.exe\" (\r\n"
                     + "    start \"\" \"%LOCALAPPDATA%\\Programs\\SchemaSync\\SchemaSync.exe\"\r\n"
                     + ")\r\n"
-                    + "del \"%~f0\" >nul 2>&1\r\n";
+                    + "(goto) 2>nul & del /f /q \"%~f0\" & exit /b 0\r\n";
 
             Files.write(updateBatch.toPath(), batchContent.getBytes(StandardCharsets.UTF_8));
-            new ProcessBuilder("cmd.exe", "/c", "start", "\"\"", "/min", updateBatch.getAbsolutePath()).start();
+            launchWindowsUpdateBatch(updateBatch);
             Thread.sleep(400);
             System.exit(0);
 
@@ -1498,11 +1520,12 @@ public class UpdateChecker {
 
             String batchContent = "@echo off\r\n"
                     + "setlocal enabledelayedexpansion\r\n"
+                    + "cd /d \"%TEMP%\" >nul 2>&1\r\n"
                     + "timeout /t 1 /nobreak >nul\r\n"
                     + "copy /y nul \"" + testFile + "\" >nul 2>&1\r\n"
                     + "if errorlevel 1 (\r\n"
                     + "    powershell -NoProfile -ExecutionPolicy Bypass -Command \"Start-Process -FilePath cmd.exe -ArgumentList '/c \\\"\\\"%~f0\\\"\\\"' -Verb RunAs\"\r\n"
-                    + "    exit /b\r\n"
+                    + "    exit /b 0\r\n"
                     + ") else (\r\n"
                     + "    del \"" + testFile + "\" >nul 2>&1\r\n"
                     + ")\r\n"
@@ -1514,13 +1537,13 @@ public class UpdateChecker {
                     + "    set /a RETRIES+=1\r\n"
                     + "    if !RETRIES! lss 15 goto retry\r\n"
                     + "    powershell -NoProfile -ExecutionPolicy Bypass -Command \"Start-Process -FilePath cmd.exe -ArgumentList '/c \\\"\\\"%~f0\\\"\\\"' -Verb RunAs\"\r\n"
-                    + "    exit /b\r\n"
+                    + "    exit /b 0\r\n"
                     + ")\r\n"
                     + "start \"\" \"" + targetExe.getAbsolutePath() + "\"\r\n"
-                    + "del \"%~f0\" >nul 2>&1\r\n";
+                    + "(goto) 2>nul & del /f /q \"%~f0\" & exit /b 0\r\n";
 
             Files.write(updateBatch.toPath(), batchContent.getBytes(StandardCharsets.UTF_8));
-            new ProcessBuilder("cmd.exe", "/c", "start", "\"\"", "/min", updateBatch.getAbsolutePath()).start();
+            launchWindowsUpdateBatch(updateBatch);
             Thread.sleep(400);
             System.exit(0);
         } else {

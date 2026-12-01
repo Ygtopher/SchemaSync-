@@ -88,11 +88,12 @@ public class UpdateCheckerTest {
             writeEntry(zos, "com/dbtool/OldRemovedClass.class", "STALE_CLASS");
         }
 
-        // 2. Create a lightweight Delta Patch JAR containing updated com/dbtool/Main.class + new feature class
+        // 2. Create a lightweight Delta Patch JAR containing updated com/dbtool/Main.class, schemasync-core class, and new feature class
         File patchJar = tempDir.resolve("SchemaSync-patch.jar").toFile();
         try (ZipOutputStream zos = new ZipOutputStream(new FileOutputStream(patchJar))) {
             writeEntry(zos, "META-INF/MANIFEST.MF", "Manifest-Version: 1.0\r\n");
             writeEntry(zos, "com/dbtool/Main.class", "NEW_MAIN_V2_UPDATED");
+            writeEntry(zos, "com/dbtool/core/export/ExportProgressMonitor.class", "CORE_CLASS_V2");
             writeEntry(zos, "com/dbtool/NewFeature.class", "BRAND_NEW_FEATURE");
         }
 
@@ -105,6 +106,7 @@ public class UpdateCheckerTest {
         Map<String, String> entries = readZipEntries(stagedJar, 0);
         assertEquals("MOCK_POSTGRES_DRIVER_PAYLOAD_1234567890_ABCDEFGHIJ", entries.get("org/postgresql/Driver.class"));
         assertEquals("NEW_MAIN_V2_UPDATED", entries.get("com/dbtool/Main.class"));
+        assertEquals("CORE_CLASS_V2", entries.get("com/dbtool/core/export/ExportProgressMonitor.class"));
         assertEquals("BRAND_NEW_FEATURE", entries.get("com/dbtool/NewFeature.class"));
         assertFalse(entries.containsKey("com/dbtool/OldRemovedClass.class"), "Stale removed com/dbtool class must be cleaned up");
         assertTrue(entries.get("META-INF/MANIFEST.MF").contains("Main-Class: com.dbtool.Main"));
@@ -129,7 +131,46 @@ public class UpdateCheckerTest {
         Map<String, String> exeEntries = readZipEntries(stagedExe, 512);
         assertEquals("MOCK_POSTGRES_DRIVER_PAYLOAD_1234567890_ABCDEFGHIJ", exeEntries.get("org/postgresql/Driver.class"));
         assertEquals("NEW_MAIN_V2_UPDATED", exeEntries.get("com/dbtool/Main.class"));
+        assertEquals("CORE_CLASS_V2", exeEntries.get("com/dbtool/core/export/ExportProgressMonitor.class"));
         assertEquals("BRAND_NEW_FEATURE", exeEntries.get("com/dbtool/NewFeature.class"));
+    }
+
+    @Test
+    void testApplyDeltaPatchRejectsIncompletePatchMissingCoreModule() throws Exception {
+        File baseJar = tempDir.resolve("BaseSchemaSync.jar").toFile();
+        try (ZipOutputStream zos = new ZipOutputStream(new FileOutputStream(baseJar))) {
+            writeEntry(zos, "META-INF/MANIFEST.MF", "Manifest-Version: 1.0\r\nMain-Class: com.dbtool.Main\r\n\r\n");
+            writeEntry(zos, "org/postgresql/Driver.class", "MOCK_POSTGRES_DRIVER_PAYLOAD_1234567890_ABCDEFGHIJ");
+            writeEntry(zos, "com/dbtool/Main.class", "OLD_MAIN");
+            writeEntry(zos, "com/dbtool/core/export/ExportProgressMonitor.class", "OLD_CORE");
+        }
+
+        // Patch JAR missing com/dbtool/core/** classes must be rejected to prevent NoClassDefFoundError on restart
+        File incompletePatch = tempDir.resolve("Incomplete-patch.jar").toFile();
+        try (ZipOutputStream zos = new ZipOutputStream(new FileOutputStream(incompletePatch))) {
+            writeEntry(zos, "com/dbtool/Main.class", "UI_ONLY_MAIN");
+        }
+
+        File stagedJar = tempDir.resolve("should_not_exist.jar").toFile();
+        assertFalse(UpdateChecker.applyDeltaPatch(baseJar, incompletePatch, stagedJar),
+                "Delta patch missing com/dbtool/core/ classes must be rejected so updater falls back to full JAR");
+        assertFalse(stagedJar.exists());
+    }
+
+    @Test
+    void testWindowsUpdateBatchCleanSelfDeleteAndTempCleanup() {
+        Map<File, File> stagedMap = new java.util.LinkedHashMap<>();
+        File targetJar = tempDir.resolve("SchemaSync.jar").toFile();
+        File stagedJar = tempDir.resolve("staged_123_SchemaSync.jar").toFile();
+        stagedMap.put(targetJar, stagedJar);
+
+        String script = UpdateChecker.buildWindowsInstantUpdateBatch(stagedMap, true);
+        assertTrue(script.contains("cd /d \"%TEMP%\""), "Batch must move working dir to %TEMP%");
+        assertTrue(script.contains("(goto) 2>nul & del /f /q \"%~f0\" & exit /b 0"),
+                "Batch must use clean self-delete idiom so cmd.exe never prints 'The batch file cannot be found.'");
+        assertFalse(script.contains("\r\ndel \"%~f0\""), "Must not use bare del %~f0 which causes batch not found error");
+        assertTrue(script.contains("del /f /q \"" + stagedJar.getAbsolutePath() + "\""),
+                "Batch should delete staged temp file after copy");
     }
 
     @Test

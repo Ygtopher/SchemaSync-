@@ -1,8 +1,25 @@
 # SchemaSync Changelog & Version History
 
-**Current Version:** 2.4.8  
+**Current Version:** 2.4.9  
 **Author:** NSENGIYUMVA Christophe  
 *Copyright © 2026 NSENGIYUMVA Christophe. All rights reserved.*
+
+---
+
+## [v2.4.9] - 2026-12-01
+### Critical Auto-Updater Fix: Complete Delta Patch Packaging & Clean Windows Relaunch
+
+#### 🛠️ Critical Bug Fixes
+* **Fixed App Failing to Relaunch After 1-Click Delta Patch (`schemasync-ui/pom.xml`, `UpdateChecker`):**
+  * **Root Cause:** `SchemaSync-patch.jar` was previously copied from `original-SchemaSync.jar` (which only included `schemasync-ui` classes and omitted `schemasync-core`). When `UpdateChecker.applyDeltaPatch()` replaced all `com/dbtool/**` entries in the installed `SchemaSync.jar` / `SchemaSync.exe`, it stripped out `schemasync-core`, causing `javaw.exe` to fail on restart with `NoClassDefFoundError: com/dbtool/core/export/ExportProgressMonitor`.
+  * **Complete Multi-Module Patch Packaging:** Replaced the copy task in `schemasync-ui/pom.xml` with a dedicated `<jar>` assembly combining both `schemasync-ui/target/classes` and `schemasync-core/target/classes` (including `META-INF/services` dialect SPI registrations and application resources) into a complete ~1.7 MB `SchemaSync-patch.jar`.
+  * **Incomplete Patch Safety Guard:** Hardened `UpdateChecker.applyDeltaPatch()` to verify that any downloaded patch JAR contains both `com/dbtool/Main.class` and `com/dbtool/core/` classes before applying—automatically falling back to the full `SchemaSync.jar` if an incomplete patch is ever encountered.
+* **Fixed `"The batch file cannot be found."` & Open Terminal After Update on Windows (`UpdateChecker`):**
+  * **Root Cause:** Generated Windows updater scripts (`instant_update_restart.bat`, `update_and_restart.bat`) ended with `del "%~f0" >nul 2>&1` and were spawned via `start "" /min <bat>` without `cmd.exe /c`, causing `cmd.exe` to print `The batch file cannot be found.` and remain open at `C:\Program Files\SchemaSync>`.
+  * **Clean Self-Deletion & Auto-Close Console:** Upgraded all Windows update batch scripts to move working directory to `%TEMP%`, invoke the updater via `cmd.exe /c start "SchemaSync Updater" /min cmd.exe /c "<batch>"`, delete temporary staged binaries after swap, and exit cleanly via `(goto) 2>nul & del /f /q "%~f0" & exit /b 0`.
+* **Regression Tests (`UpdateCheckerTest`):** Added automated unit tests validating that `applyDeltaPatch()` preserves `schemasync-core` classes, rejects UI-only patches missing `com/dbtool/core/`, and generates clean Windows self-deleting batch scripts with temp cleanup.
+
+> **Upgrade Note for v2.4.7 / v2.4.8 Users:** If a previous delta patch prevented SchemaSync from opening, simply run the **v2.4.9** `SchemaSync-Setup.exe` (or replace `SchemaSync.jar`) once to restore the full binary. All future 1-Click Instant Patch updates from v2.4.9 onward will patch cleanly and relaunch automatically without any terminal window errors.
 
 ---
 

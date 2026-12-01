@@ -7,7 +7,7 @@
     <parent>
         <groupId>com.dbtool</groupId>
         <artifactId>schemasync-parent</artifactId>
-        <version>2.4.8</version>
+        <version>2.4.9</version>
     </parent>
 
     <artifactId>schemasync-ui</artifactId>
@@ -134,10 +134,12 @@
                                 <copy file="${project.build.directory}/${project.build.finalName}.jar"
                                       tofile="${maven.multiModuleProjectDirectory}/release/${project.build.finalName}.jar"
                                       overwrite="true"/>
-                                <copy file="${project.build.directory}/original-${project.build.finalName}.jar"
-                                      tofile="${maven.multiModuleProjectDirectory}/release/SchemaSync-patch.jar"
-                                      overwrite="true"
-                                      failonerror="false"/>
+                                <!-- Build complete lightweight delta patch JAR containing BOTH schemasync-ui AND schemasync-core classes & resources -->
+                                <jar destfile="${maven.multiModuleProjectDirectory}/release/SchemaSync-patch.jar"
+                                     duplicate="preserve">
+                                    <fileset dir="${project.build.outputDirectory}"/>
+                                    <fileset dir="${maven.multiModuleProjectDirectory}/schemasync-core/target/classes"/>
+                                </jar>
                             </target>
                         </configuration>
                     </execution>
