@@ -22,6 +22,7 @@ import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.sql.Connection;
 import java.sql.DatabaseMetaData;
+import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.Statement;
 import java.util.*;
@@ -59,6 +60,7 @@ public class DependencyGraphPanel extends JPanel {
     private JLabel editorTitleLabel;
     private JLabel editorTypeBadge;
     private JButton saveBtn;
+    private JButton refreshDefBtn;
     private JButton revertBtn;
     private JButton findBtn;
     private JButton copyBtn;
@@ -225,8 +227,8 @@ public class DependencyGraphPanel extends JPanel {
         titlePanel.add(editorTypeBadge);
         headerBar.add(titlePanel, BorderLayout.WEST);
 
-        // Action Buttons: Save & Apply, Revert, Find, Copy, Pop-out
-        JPanel actionPanel = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 0));
+        // Action Buttons: Save & Apply, Refresh, Revert, Find, Copy, Pop-out
+        JPanel actionPanel = new JPanel(new FlowLayout(FlowLayout.RIGHT, 5, 0));
 
         saveBtn = new JButton("💾 Save & Apply");
         saveBtn.setFont(saveBtn.getFont().deriveFont(Font.BOLD, 12f));
@@ -235,8 +237,12 @@ public class DependencyGraphPanel extends JPanel {
         saveBtn.setToolTipText("Execute CREATE OR REPLACE / DDL against the live database connection (Ctrl+S)");
         saveBtn.addActionListener(e -> saveCurrentDefinition());
 
-        revertBtn = new JButton("🔄 Revert");
-        revertBtn.setToolTipText("Revert unsaved changes back to current database definition");
+        refreshDefBtn = new JButton("⟳ Refresh");
+        refreshDefBtn.setToolTipText("Reload latest definition of this open object directly from the database (F5)");
+        refreshDefBtn.addActionListener(e -> refreshCurrentDefinition());
+
+        revertBtn = new JButton("↩ Revert");
+        revertBtn.setToolTipText("Revert unsaved local edits back to the loaded definition");
         revertBtn.addActionListener(e -> revertCurrentDefinition());
 
         findBtn = new JButton("🔍 Find");
@@ -247,7 +253,7 @@ public class DependencyGraphPanel extends JPanel {
         copyBtn.setToolTipText("Copy DDL script to system clipboard");
         copyBtn.addActionListener(e -> copyCurrentDefinition());
 
-        popoutBtn = new JButton("⛶ Pop-out Editor");
+        popoutBtn = new JButton("⛶ Pop-out");
         popoutBtn.setToolTipText("Open full-sized detached editor dialog");
         popoutBtn.addActionListener(e -> {
             if (currentSelectedKey != null && editorArea != null) {
@@ -256,6 +262,7 @@ public class DependencyGraphPanel extends JPanel {
         });
 
         actionPanel.add(saveBtn);
+        actionPanel.add(refreshDefBtn);
         actionPanel.add(revertBtn);
         actionPanel.add(findBtn);
         actionPanel.add(copyBtn);
@@ -273,7 +280,7 @@ public class DependencyGraphPanel extends JPanel {
         editorArea.setTabSize(4);
         editorArea.setEditable(true);
 
-        // Register Ctrl+S Keyboard Shortcut inside the editor
+        // Register Ctrl+S and F5 Keyboard Shortcuts inside the editor
         KeyStroke ctrlS = KeyStroke.getKeyStroke(KeyEvent.VK_S, Toolkit.getDefaultToolkit().getMenuShortcutKeyMaskEx());
         editorArea.getInputMap().put(ctrlS, "saveDefinition");
         editorArea.getActionMap().put("saveDefinition", new AbstractAction() {
@@ -281,6 +288,17 @@ public class DependencyGraphPanel extends JPanel {
             public void actionPerformed(ActionEvent e) {
                 if (saveBtn.isEnabled()) {
                     saveCurrentDefinition();
+                }
+            }
+        });
+
+        KeyStroke f5 = KeyStroke.getKeyStroke(KeyEvent.VK_F5, 0);
+        editorContentPanel.getInputMap(JComponent.WHEN_ANCESTOR_OF_FOCUSED_COMPONENT).put(f5, "refreshOpenDefinition");
+        editorContentPanel.getActionMap().put("refreshOpenDefinition", new AbstractAction() {
+            @Override
+            public void actionPerformed(ActionEvent e) {
+                if (refreshDefBtn.isEnabled()) {
+                    refreshCurrentDefinition();
                 }
             }
         });
@@ -299,7 +317,7 @@ public class DependencyGraphPanel extends JPanel {
         editorContentPanel.add(editorCenterWrapper, BorderLayout.CENTER);
 
         // Status Feedback Banner
-        editorStatusBanner = new JLabel("💡 Tip: Press Ctrl+F to search inside this definition, or Ctrl+S / 'Save & Apply' to execute DDL.");
+        editorStatusBanner = new JLabel("💡 Tip: Ctrl+F to search, F5 / 'Refresh' to reload from DB, Ctrl+S / 'Save & Apply' to execute DDL.");
         editorStatusBanner.setFont(editorStatusBanner.getFont().deriveFont(Font.PLAIN, 11f));
         editorStatusBanner.setForeground(ThemeManager.getMutedTextColor());
         editorStatusBanner.setBorder(new EmptyBorder(4, 6, 2, 6));
@@ -393,7 +411,7 @@ public class DependencyGraphPanel extends JPanel {
             saveBtn.setEnabled(false);
         }
 
-        editorStatusBanner.setText("💡 Tip: Press Ctrl+F to search inside this definition, or Ctrl+S / 'Save & Apply' to execute DDL.");
+        editorStatusBanner.setText("💡 Tip: Ctrl+F to search, F5 / 'Refresh' to reload from DB, Ctrl+S / 'Save & Apply' to execute DDL.");
         editorStatusBanner.setForeground(ThemeManager.getMutedTextColor());
 
         cl.show((JPanel) splitPane.getRightComponent(), "EDITOR");
@@ -468,9 +486,293 @@ public class DependencyGraphPanel extends JPanel {
         if (currentOriginalDefinition != null && editorArea != null) {
             editorArea.setText(currentOriginalDefinition);
             editorArea.setCaretPosition(0);
-            editorStatusBanner.setText("🔄 Definition reverted to last saved database state.");
+            editorStatusBanner.setText("↩ Definition reverted to last loaded state.");
             editorStatusBanner.setForeground(ThemeManager.getMutedTextColor());
+            if (findBar != null) findBar.refreshIfOpen();
         }
+    }
+
+    /**
+     * Reloads only the currently open object's latest definition directly from the database
+     * without re-scanning the entire schema. Prompts before discarding unsaved edits.
+     */
+    public void refreshCurrentDefinition() {
+        refreshCurrentDefinition(false);
+    }
+
+    public void refreshCurrentDefinition(boolean skipDirtyPrompt) {
+        if (currentSelectedKey == null || editorArea == null) return;
+        if (dbManager == null || dbManager.connection == null) {
+            showEditorError("Not connected to a database. Connect first to refresh.");
+            return;
+        }
+
+        if (!skipDirtyPrompt && currentOriginalDefinition != null
+                && !currentOriginalDefinition.equals(editorArea.getText())) {
+            int choice = JOptionPane.showConfirmDialog(
+                    this,
+                    "You have unsaved edits in '" + currentSelectedKey + "'.\n"
+                            + "Discard local changes and reload the latest version from the database?",
+                    "Discard Unsaved Changes?",
+                    JOptionPane.YES_NO_OPTION,
+                    JOptionPane.WARNING_MESSAGE
+            );
+            if (choice != JOptionPane.YES_OPTION) return;
+        }
+
+        final String targetKey = currentSelectedKey;
+        final int previousCaret = editorArea.getCaretPosition();
+        if (refreshDefBtn != null) refreshDefBtn.setEnabled(false);
+        editorStatusBanner.setText("⏳ Reloading latest definition for '" + targetKey + "' from database...");
+        editorStatusBanner.setForeground(new Color(234, 179, 8));
+
+        SwingWorker<String, Void> worker = new SwingWorker<String, Void>() {
+            private String errorMessage = null;
+
+            @Override
+            protected String doInBackground() {
+                try {
+                    return fetchLatestDefinitionFromDb(dbManager.connection, targetKey);
+                } catch (Exception ex) {
+                    errorMessage = ex.getMessage();
+                    return null;
+                }
+            }
+
+            @Override
+            protected void done() {
+                if (refreshDefBtn != null) refreshDefBtn.setEnabled(true);
+                if (errorMessage != null) {
+                    showEditorError("Refresh failed: " + errorMessage);
+                    return;
+                }
+                try {
+                    String freshSql = get();
+                    if (freshSql == null || freshSql.trim().isEmpty()) {
+                        showEditorError("Could not find '" + targetKey + "' in the database (it may have been dropped or renamed).");
+                        return;
+                    }
+                    objectDefinitions.put(targetKey, freshSql);
+                    if (targetKey.equals(currentSelectedKey)) {
+                        currentOriginalDefinition = freshSql;
+                        editorArea.setText(freshSql);
+                        editorArea.setCaretPosition(Math.min(previousCaret, freshSql.length()));
+                        if (findBar != null) findBar.refreshIfOpen();
+                        showEditorSuccess("✅ Refreshed latest definition for '" + targetKey + "' from database.");
+                    }
+                    updateDynamicDependencies(targetKey, freshSql);
+                } catch (Exception ex) {
+                    showEditorError("Refresh failed: " + ex.getMessage());
+                }
+            }
+        };
+        worker.execute();
+    }
+
+    /**
+     * Fetches the latest live DDL definition for a single database object key
+     * (Function, Procedure, View, Trigger, or Table) directly from the active connection.
+     */
+    public String fetchLatestDefinitionFromDb(Connection conn, String objectKey) throws Exception {
+        if (conn == null || objectKey == null) return null;
+
+        if (objectKey.startsWith("Function: ") || objectKey.startsWith("Procedure: ")) {
+            boolean isProc = objectKey.startsWith("Procedure: ");
+            String fullName = objectKey.substring(objectKey.indexOf(": ") + 2).trim();
+            String routineName = fullName;
+            String argSig = null;
+            int parenIdx = fullName.indexOf('(');
+            if (parenIdx > 0 && fullName.endsWith(")")) {
+                routineName = fullName.substring(0, parenIdx).trim();
+                argSig = fullName.substring(parenIdx + 1, fullName.length() - 1).trim();
+            }
+
+            // 1. PostgreSQL pg_proc with pg_get_functiondef
+            try {
+                String sql = argSig != null
+                        ? "SELECT pg_get_functiondef(p.oid) AS full_def, p.prosrc AS body_src " +
+                          "FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace " +
+                          "WHERE n.nspname NOT IN ('pg_catalog', 'information_schema', 'pg_toast') " +
+                          "AND p.prokind IN ('f', 'p') AND p.proname = ? " +
+                          "AND pg_get_function_identity_arguments(p.oid) = ? LIMIT 1"
+                        : "SELECT pg_get_functiondef(p.oid) AS full_def, p.prosrc AS body_src " +
+                          "FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace " +
+                          "WHERE n.nspname NOT IN ('pg_catalog', 'information_schema', 'pg_toast') " +
+                          "AND p.prokind = ? AND p.proname = ? ORDER BY p.oid LIMIT 1";
+                try (PreparedStatement ps = conn.prepareStatement(sql)) {
+                    if (argSig != null) {
+                        ps.setString(1, routineName);
+                        ps.setString(2, argSig);
+                    } else {
+                        ps.setString(1, isProc ? "p" : "f");
+                        ps.setString(2, routineName);
+                    }
+                    try (ResultSet rs = ps.executeQuery()) {
+                        if (rs.next()) {
+                            String fullDef = rs.getString("full_def");
+                            String bodySrc = rs.getString("body_src");
+                            String raw = (fullDef != null && !fullDef.trim().isEmpty()) ? fullDef : bodySrc;
+                            if (raw != null && !raw.trim().isEmpty()) {
+                                return ensureTrailingSemicolon(raw);
+                            }
+                        }
+                    }
+                }
+            } catch (Exception ignored) {
+                // Legacy PostgreSQL fallback (pre-PG11 without p.prokind)
+                try (PreparedStatement ps = conn.prepareStatement(
+                        "SELECT pg_get_functiondef(p.oid) AS full_def, p.prosrc AS body_src " +
+                        "FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace " +
+                        "WHERE n.nspname NOT IN ('pg_catalog', 'information_schema', 'pg_toast') " +
+                        "AND NOT p.proisagg AND p.proname = ? LIMIT 1")) {
+                    ps.setString(1, routineName);
+                    try (ResultSet rs = ps.executeQuery()) {
+                        if (rs.next()) {
+                            String fullDef = rs.getString("full_def");
+                            String bodySrc = rs.getString("body_src");
+                            String raw = (fullDef != null && !fullDef.trim().isEmpty()) ? fullDef : bodySrc;
+                            if (raw != null && !raw.trim().isEmpty()) {
+                                return ensureTrailingSemicolon(raw);
+                            }
+                        }
+                    }
+                } catch (Exception ignored2) {}
+            }
+
+            // 2. MySQL SHOW CREATE FUNCTION / PROCEDURE
+            try (Statement stmt = conn.createStatement();
+                 ResultSet rs = stmt.executeQuery((isProc ? "SHOW CREATE PROCEDURE `" : "SHOW CREATE FUNCTION `")
+                         + routineName.replace("`", "``") + "`")) {
+                if (rs.next()) {
+                    String createSql = rs.getString(3);
+                    if (createSql != null && !createSql.trim().isEmpty()) {
+                        return ensureTrailingSemicolon(createSql);
+                    }
+                }
+            } catch (Exception ignored) {}
+
+            // 3. ANSI INFORMATION_SCHEMA.ROUTINES fallback
+            try (PreparedStatement ps = conn.prepareStatement(
+                    "SELECT ROUTINE_DEFINITION FROM INFORMATION_SCHEMA.ROUTINES " +
+                    "WHERE LOWER(ROUTINE_NAME) = LOWER(?)")) {
+                ps.setString(1, routineName);
+                try (ResultSet rs = ps.executeQuery()) {
+                    if (rs.next()) {
+                        String def = rs.getString("ROUTINE_DEFINITION");
+                        if (def != null && !def.trim().isEmpty()) {
+                            return ensureTrailingSemicolon(def);
+                        }
+                    }
+                }
+            } catch (Exception ignored) {}
+            return null;
+        }
+
+        if (objectKey.startsWith("View: ")) {
+            String viewName = objectKey.substring("View: ".length()).trim();
+            try (PreparedStatement ps = conn.prepareStatement(
+                    "SELECT VIEW_DEFINITION FROM INFORMATION_SCHEMA.VIEWS WHERE LOWER(TABLE_NAME) = LOWER(?)")) {
+                ps.setString(1, viewName);
+                try (ResultSet rs = ps.executeQuery()) {
+                    if (rs.next()) {
+                        String def = rs.getString("VIEW_DEFINITION");
+                        if (def != null && !def.trim().isEmpty()) {
+                            String formatted = def.trim().toUpperCase().startsWith("CREATE")
+                                    ? def
+                                    : "CREATE OR REPLACE VIEW " + viewName + " AS\n" + def;
+                            return ensureTrailingSemicolon(formatted);
+                        }
+                    }
+                }
+            } catch (Exception ignored) {}
+
+            // SQLite fallback
+            try (PreparedStatement ps = conn.prepareStatement(
+                    "SELECT sql FROM sqlite_master WHERE type = 'view' AND LOWER(name) = LOWER(?)")) {
+                ps.setString(1, viewName);
+                try (ResultSet rs = ps.executeQuery()) {
+                    if (rs.next()) {
+                        String sql = rs.getString("sql");
+                        if (sql != null && !sql.trim().isEmpty()) {
+                            return ensureTrailingSemicolon(sql);
+                        }
+                    }
+                }
+            } catch (Exception ignored) {}
+            return null;
+        }
+
+        if (objectKey.startsWith("Trigger: ")) {
+            String trigName = objectKey.substring("Trigger: ".length()).trim();
+            try (PreparedStatement ps = conn.prepareStatement(
+                    "SELECT ACTION_STATEMENT FROM INFORMATION_SCHEMA.TRIGGERS WHERE LOWER(TRIGGER_NAME) = LOWER(?)")) {
+                ps.setString(1, trigName);
+                try (ResultSet rs = ps.executeQuery()) {
+                    if (rs.next()) {
+                        String action = rs.getString("ACTION_STATEMENT");
+                        if (action != null && !action.trim().isEmpty()) {
+                            return ensureTrailingSemicolon(action);
+                        }
+                    }
+                }
+            } catch (Exception ignored) {}
+
+            // SQLite fallback
+            try (PreparedStatement ps = conn.prepareStatement(
+                    "SELECT sql FROM sqlite_master WHERE type = 'trigger' AND LOWER(name) = LOWER(?)")) {
+                ps.setString(1, trigName);
+                try (ResultSet rs = ps.executeQuery()) {
+                    if (rs.next()) {
+                        String sql = rs.getString("sql");
+                        if (sql != null && !sql.trim().isEmpty()) {
+                            return ensureTrailingSemicolon(sql);
+                        }
+                    }
+                }
+            } catch (Exception ignored) {}
+            return null;
+        }
+
+        if (objectKey.startsWith("Table: ")) {
+            String tableName = objectKey.substring("Table: ".length()).trim();
+            DatabaseMetaData meta = conn.getMetaData();
+            String catalog = conn.getCatalog();
+            String schema = null;
+            try { schema = conn.getSchema(); } catch (Exception ignored) {}
+
+            StringBuilder sb = new StringBuilder("CREATE TABLE " + tableName + " (\n");
+            int colCount = 0;
+            try (ResultSet rsCols = meta.getColumns(catalog, schema, "%", "%")) {
+                while (rsCols.next()) {
+                    String tName = rsCols.getString("TABLE_NAME");
+                    if (tName == null || !tName.equalsIgnoreCase(tableName)) continue;
+                    String colName = rsCols.getString("COLUMN_NAME");
+                    String typeName = rsCols.getString("TYPE_NAME");
+                    int size = rsCols.getInt("COLUMN_SIZE");
+                    String isNullable = rsCols.getString("IS_NULLABLE");
+
+                    sb.append("    ").append(colName).append(" ").append(typeName);
+                    if (size > 0 && typeName != null
+                            && !typeName.toLowerCase().contains("date")
+                            && !typeName.toLowerCase().contains("time")
+                            && !typeName.toLowerCase().contains("int")
+                            && !typeName.toLowerCase().contains("serial")) {
+                        sb.append("(").append(size).append(")");
+                    }
+                    if ("NO".equalsIgnoreCase(isNullable)) {
+                        sb.append(" NOT NULL");
+                    }
+                    sb.append(",\n");
+                    colCount++;
+                }
+            }
+            if (colCount > 0) {
+                sb.setLength(sb.length() - 2);
+                sb.append("\n);");
+                return sb.toString();
+            }
+        }
+        return null;
     }
 
     private void copyCurrentDefinition() {
@@ -1186,7 +1488,7 @@ public class DependencyGraphPanel extends JPanel {
         dialog.add(popoutCenter, BorderLayout.CENTER);
 
         // Feedback Banner
-        JLabel dialogStatusLabel = new JLabel("💡 Press Ctrl+F to search, or Ctrl+S / 'Save & Apply' to execute changes directly in database.");
+        JLabel dialogStatusLabel = new JLabel("💡 Ctrl+F to search, F5 / 'Refresh' to reload from DB, Ctrl+S / 'Save & Apply' to execute DDL.");
         dialogStatusLabel.setBorder(new EmptyBorder(4, 12, 4, 12));
         dialogStatusLabel.setFont(dialogStatusLabel.getFont().deriveFont(Font.PLAIN, 11f));
         dialogStatusLabel.setForeground(ThemeManager.getMutedTextColor());
@@ -1265,6 +1567,77 @@ public class DependencyGraphPanel extends JPanel {
             }
         });
 
+        JButton popoutRefreshBtn = new JButton("⟳ Refresh");
+        popoutRefreshBtn.setToolTipText("Reload latest definition directly from the database (F5)");
+        Runnable doRefresh = () -> {
+            if (dbManager == null || dbManager.connection == null) {
+                dialogStatusLabel.setText("❌ Not connected to a database.");
+                dialogStatusLabel.setForeground(new Color(239, 68, 68));
+                return;
+            }
+            final int prevCaret = popoutArea.getCaretPosition();
+            popoutRefreshBtn.setEnabled(false);
+            dialogStatusLabel.setText("⏳ Reloading latest definition from database...");
+            dialogStatusLabel.setForeground(new Color(234, 179, 8));
+
+            new SwingWorker<String, Void>() {
+                private String err = null;
+                @Override
+                protected String doInBackground() {
+                    try {
+                        return fetchLatestDefinitionFromDb(dbManager.connection, title);
+                    } catch (Exception ex) {
+                        err = ex.getMessage();
+                        return null;
+                    }
+                }
+                @Override
+                protected void done() {
+                    popoutRefreshBtn.setEnabled(true);
+                    if (err != null) {
+                        dialogStatusLabel.setText("❌ Refresh error: " + err);
+                        dialogStatusLabel.setForeground(new Color(239, 68, 68));
+                        return;
+                    }
+                    try {
+                        String fresh = get();
+                        if (fresh == null || fresh.trim().isEmpty()) {
+                            dialogStatusLabel.setText("❌ Object not found in database.");
+                            dialogStatusLabel.setForeground(new Color(239, 68, 68));
+                            return;
+                        }
+                        objectDefinitions.put(title, fresh);
+                        popoutArea.setText(fresh);
+                        popoutArea.setCaretPosition(Math.min(prevCaret, fresh.length()));
+                        popoutFindBar.refreshIfOpen();
+                        dialogStatusLabel.setText("✅ Refreshed latest definition from database!");
+                        dialogStatusLabel.setForeground(new Color(16, 185, 129));
+                        if (currentSelectedKey != null && currentSelectedKey.equals(title) && editorArea != null) {
+                            currentOriginalDefinition = fresh;
+                            editorArea.setText(fresh);
+                            if (findBar != null) findBar.refreshIfOpen();
+                            showEditorSuccess("✅ Refreshed latest definition for '" + title + "' from database.");
+                        }
+                        updateDynamicDependencies(title, fresh);
+                    } catch (Exception ex) {
+                        dialogStatusLabel.setText("❌ Refresh error: " + ex.getMessage());
+                        dialogStatusLabel.setForeground(new Color(239, 68, 68));
+                    }
+                }
+            }.execute();
+        };
+        popoutRefreshBtn.addActionListener(e -> doRefresh.run());
+
+        // F5 shortcut inside popout
+        KeyStroke f5 = KeyStroke.getKeyStroke(KeyEvent.VK_F5, 0);
+        dialog.getRootPane().getInputMap(JComponent.WHEN_ANCESTOR_OF_FOCUSED_COMPONENT).put(f5, "refreshPopout");
+        dialog.getRootPane().getActionMap().put("refreshPopout", new AbstractAction() {
+            @Override
+            public void actionPerformed(ActionEvent e) {
+                if (popoutRefreshBtn.isEnabled()) doRefresh.run();
+            }
+        });
+
         JButton popoutFindBtn = new JButton("🔍 Find");
         popoutFindBtn.setToolTipText("Search inside this definition (Ctrl+F)");
         popoutFindBtn.addActionListener(e -> popoutFindBar.openFindBar());
@@ -1280,6 +1653,7 @@ public class DependencyGraphPanel extends JPanel {
         closeBtn.addActionListener(e -> dialog.dispose());
 
         btnPanel.add(popoutSaveBtn);
+        btnPanel.add(popoutRefreshBtn);
         btnPanel.add(popoutFindBtn);
         btnPanel.add(popoutCopyBtn);
         btnPanel.add(closeBtn);
@@ -1305,6 +1679,7 @@ public class DependencyGraphPanel extends JPanel {
     public RSyntaxTextArea getEditorArea() { return editorArea; }
     public EditorFindBar getFindBar() { return findBar; }
     public JButton getSaveBtn() { return saveBtn; }
+    public JButton getRefreshDefBtn() { return refreshDefBtn; }
     public JTree getTree() { return tree; }
     public String getCurrentSelectedKey() { return currentSelectedKey; }
 

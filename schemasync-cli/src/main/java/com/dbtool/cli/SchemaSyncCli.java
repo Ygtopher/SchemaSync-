@@ -36,7 +36,7 @@ import java.util.concurrent.Callable;
 @Command(
         name = "schemasync",
         mixinStandardHelpOptions = true,
-        version = "SchemaSync CLI 2.4.10",
+        version = "SchemaSync CLI 2.4.11",
         description = "Headless CLI for SchemaSync schema diff, CI drift detection, and SQL export.",
         subcommands = {
                 SchemaSyncCli.DiffCommand.class,

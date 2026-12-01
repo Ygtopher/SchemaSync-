@@ -276,4 +276,44 @@ public class DependencyGraphPanelTest {
         assertEquals("-- Stored Function: foo", DependencyGraphPanel.ensureTrailingSemicolon("-- Stored Function: foo"));
         assertNull(DependencyGraphPanel.ensureTrailingSemicolon(null));
     }
+
+    @Test
+    void testRefreshOpenViewAndTableFromLiveDatabase() throws Exception {
+        // 1. Create a view in SQLite and load its initial DDL into the editor
+        try (Statement st = conn.createStatement()) {
+            st.execute("CREATE VIEW active_users AS SELECT id, name FROM users;");
+        }
+        panel.putObjectDefinition("View: active_users", "CREATE VIEW active_users AS SELECT id, name FROM users;");
+        panel.loadObjectIntoEditor("View: active_users");
+        assertNotNull(panel.getRefreshDefBtn());
+        assertTrue(panel.getRefreshDefBtn().isEnabled());
+
+        // 2. Simulate an external change to the view in the database
+        try (Statement st = conn.createStatement()) {
+            st.execute("DROP VIEW active_users;");
+            st.execute("CREATE VIEW active_users AS SELECT id, name, balance FROM users WHERE balance > 0;");
+        }
+
+        // 3. Refresh the open view directly from DB
+        panel.refreshCurrentDefinition(true);
+        Thread.sleep(300);
+
+        String refreshedView = panel.getEditorArea().getText();
+        assertTrue(refreshedView.contains("balance > 0"), "Editor should reflect updated view from DB, got: " + refreshedView);
+        assertTrue(refreshedView.endsWith(";"), "Refreshed view DDL should end with ';'");
+
+        // 4. Simulate an external ALTER TABLE on 'users' and refresh the open table
+        panel.addTableForTesting("users", "CREATE TABLE users (\n    id INTEGER,\n    name TEXT\n);");
+        panel.loadObjectIntoEditor("Table: users");
+
+        try (Statement st = conn.createStatement()) {
+            st.execute("ALTER TABLE users ADD COLUMN status TEXT;");
+        }
+
+        panel.refreshCurrentDefinition(true);
+        Thread.sleep(300);
+
+        String refreshedTable = panel.getEditorArea().getText();
+        assertTrue(refreshedTable.contains("status"), "Refreshed table DDL should include newly added column 'status', got: " + refreshedTable);
+    }
 }

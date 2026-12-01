@@ -1,8 +1,24 @@
 # SchemaSync Changelog & Version History
 
-**Current Version:** 2.4.10  
+**Current Version:** 2.4.11  
 **Author:** NSENGIYUMVA Christophe  
 *Copyright © 2026 NSENGIYUMVA Christophe. All rights reserved.*
+
+---
+
+## [v2.4.11] - 2026-12-01
+### Single-Object Live Refresh (`⟳ Refresh` / `F5`) in Schema Dependencies Editor
+
+#### ✨ New Feature: Refresh Currently Open Function, Procedure, View, Trigger, or Table (`DependencyGraphPanel`)
+* **`⟳ Refresh` Button & `F5` Shortcut:** Added a dedicated **`⟳ Refresh`** button (and **`F5`** keyboard shortcut) to both the inline Schema Dependencies editor and the detached **Pop-out Editor** dialog so you can instantly reload the currently open object directly from the live database without re-scanning the entire schema.
+* **Dialect-Aware Single-Object Loader (`fetchLatestDefinitionFromDb`):**
+  * **PostgreSQL:** Surgically re-queries `pg_proc` using `pg_get_functiondef(p.oid)` (including overloaded signature matching via `pg_get_function_identity_arguments(p.oid)` and legacy pre-PG11 fallback) and guarantees a trailing `;`.
+  * **MySQL:** Re-fetches fresh definitions via `SHOW CREATE FUNCTION` / `SHOW CREATE PROCEDURE`.
+  * **Views, Triggers & Tables:** Re-queries `INFORMATION_SCHEMA.VIEWS` / `TRIGGERS`, SQLite `sqlite_master` fallbacks, and live JDBC `DatabaseMetaData.getColumns` for updated table schemas.
+* **Unsaved-Edit Protection & Caret Preservation:**
+  * Prompts before discarding unsaved local edits if you've modified the open file, while reloading in 1 click with zero prompt when unmodified.
+  * Preserves your cursor position, refreshes active `Ctrl+F` search highlights, and updates dynamic table dependency mappings automatically.
+* **Unit Tests (`DependencyGraphPanelTest`):** Added automated test coverage verifying live refresh after external view recreation and external `ALTER TABLE` column additions.
 
 ---
 
