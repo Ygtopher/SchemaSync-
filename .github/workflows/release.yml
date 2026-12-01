@@ -64,7 +64,26 @@ jobs:
         cp release/SchemaSync-windows-x64.zip release/dist/ || true
         cp release/*.deb release/dist/ || true
         cp release/*.rpm release/dist/ || true
-        (cd release/dist && sha256sum * > SHA256SUMS.txt)
+        (
+          cd release/dist
+          sha256sum * > SHA256SUMS.txt
+          TAG="${GITHUB_REF_NAME}"
+          VER="${TAG#v}"
+          if [ -f SchemaSync.exe ]; then
+            H=$(sha256sum SchemaSync.exe | awk '{print $1}')
+            echo "$H  SchemaSync-${TAG}.exe" >> SHA256SUMS.txt
+            echo "$H  SchemaSync-${VER}.exe" >> SHA256SUMS.txt
+          fi
+          if [ -f SchemaSync.jar ]; then
+            H=$(sha256sum SchemaSync.jar | awk '{print $1}')
+            echo "$H  SchemaSync-${TAG}.jar" >> SHA256SUMS.txt
+            echo "$H  SchemaSync-${VER}.jar" >> SHA256SUMS.txt
+          fi
+          if [ -f SchemaSync-Setup.exe ]; then
+            H=$(sha256sum SchemaSync-Setup.exe | awk '{print $1}')
+            echo "$H  SchemaSync-Setup-${TAG}.exe" >> SHA256SUMS.txt
+          fi
+        )
 
     - name: Upload GitHub Release Assets
       uses: softprops/action-gh-release@v2

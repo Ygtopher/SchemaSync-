@@ -1,0 +1,178 @@
+package com.dbtool.panels;
+
+import com.dbtool.DatabaseManager;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+import javax.swing.tree.DefaultMutableTreeNode;
+import javax.swing.tree.TreeNode;
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.Statement;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+/**
+ * Enterprise automated tests for DependencyGraphPanel.
+ * Verifies stored functions vs procedures classification, tree hierarchy construction,
+ * interactive editor loading, and Save & Apply DDL execution.
+ *
+ * Created & Developed by: NSENGIYUMVA Christophe
+ * Copyright (C) 2026 NSENGIYUMVA Christophe. All rights reserved.
+ */
+public class DependencyGraphPanelTest {
+
+    private DatabaseManager dbManager;
+    private Connection conn;
+    private DependencyGraphPanel panel;
+
+    @BeforeEach
+    void setUp() throws Exception {
+        dbManager = new DatabaseManager();
+        conn = DriverManager.getConnection("jdbc:sqlite::memory:");
+        dbManager.connection = conn;
+
+        try (Statement st = conn.createStatement()) {
+            st.execute("CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT, balance REAL);");
+            st.execute("CREATE TABLE orders (id INTEGER PRIMARY KEY, user_id INTEGER, amount REAL);");
+        }
+
+        panel = new DependencyGraphPanel(dbManager);
+    }
+
+    @AfterEach
+    void tearDown() throws Exception {
+        if (conn != null && !conn.isClosed()) {
+            conn.close();
+        }
+    }
+
+    @Test
+    void testFunctionAndProcedureSeparationInCache() {
+        panel.addTableForTesting("users", "CREATE TABLE users (id INT, name TEXT);");
+        panel.addFunctionForTesting("calculate_tax", "CREATE FUNCTION calculate_tax(amount REAL) RETURNS REAL AS $$ BEGIN RETURN amount * 0.18; END; $$ LANGUAGE plpgsql;");
+        panel.addProcedureForTesting("archive_logs", "CREATE PROCEDURE archive_logs() AS $$ BEGIN DELETE FROM users WHERE balance < 0; END; $$ LANGUAGE plpgsql;");
+
+        assertEquals(1, panel.getAllFunctions().size());
+        assertEquals("calculate_tax", panel.getAllFunctions().get(0));
+        assertEquals(1, panel.getAllProcedures().size());
+        assertEquals("archive_logs", panel.getAllProcedures().get(0));
+        assertEquals(1, panel.getAllTables().size());
+        assertEquals("users", panel.getAllTables().get(0));
+
+        assertTrue(panel.getObjectDefinitions().containsKey("Function: calculate_tax"));
+        assertTrue(panel.getObjectDefinitions().containsKey("Procedure: archive_logs"));
+        assertTrue(panel.getObjectDefinitions().containsKey("Table: users"));
+    }
+
+    @Test
+    void testTreeStructureGeneration() {
+        panel.addTableForTesting("users", "CREATE TABLE users (id INT);");
+        panel.addFunctionForTesting("get_user_discount", "SELECT balance FROM users;");
+        panel.addProcedureForTesting("process_payments", "UPDATE users SET balance = 0;");
+
+        panel.buildTreeFromCache("");
+
+        DefaultMutableTreeNode root = (DefaultMutableTreeNode) panel.getTree().getModel().getRoot();
+        assertNotNull(root);
+        assertEquals("Database Objects", root.getUserObject());
+
+        // Should have Tables, Functions, and Procedures category nodes
+        boolean foundTables = false;
+        boolean foundFunctions = false;
+        boolean foundProcedures = false;
+
+        for (int i = 0; i < root.getChildCount(); i++) {
+            TreeNode child = root.getChildAt(i);
+            String title = child.toString();
+            if (title.startsWith("Tables (")) foundTables = true;
+            if (title.startsWith("Functions (")) foundFunctions = true;
+            if (title.startsWith("Procedures (")) foundProcedures = true;
+        }
+
+        assertTrue(foundTables, "Tree must contain Tables category node");
+        assertTrue(foundFunctions, "Tree must contain Functions category node");
+        assertTrue(foundProcedures, "Tree must contain Procedures category node");
+    }
+
+    @Test
+    void testResolveDefinitionKey() {
+        panel.addFunctionForTesting("format_currency", "CREATE FUNCTION format_currency(val NUMERIC) RETURNS TEXT AS ...;");
+        panel.addProcedureForTesting("reindex_all", "CREATE PROCEDURE reindex_all() AS ...;");
+        panel.addTableForTesting("orders", "CREATE TABLE orders (id INT);");
+
+        assertEquals("Function: format_currency", panel.resolveDefinitionKey("Function: format_currency"));
+        assertEquals("Function: format_currency", panel.resolveDefinitionKey("format_currency"));
+        assertEquals("Procedure: reindex_all", panel.resolveDefinitionKey("Procedure: reindex_all"));
+        assertEquals("Procedure: reindex_all", panel.resolveDefinitionKey("reindex_all"));
+        assertEquals("Table: orders", panel.resolveDefinitionKey("Table: orders"));
+        assertEquals("Table: orders", panel.resolveDefinitionKey("orders"));
+        assertNull(panel.resolveDefinitionKey("non_existent_object"));
+    }
+
+    @Test
+    void testLoadObjectIntoEditor() {
+        String funcDdl = "CREATE FUNCTION calc_subtotal(qty INT, price NUMERIC) RETURNS NUMERIC AS $$ BEGIN RETURN qty * price; END; $$ LANGUAGE plpgsql;";
+        panel.addFunctionForTesting("calc_subtotal", funcDdl);
+
+        panel.loadObjectIntoEditor("Function: calc_subtotal");
+
+        assertEquals("Function: calc_subtotal", panel.getCurrentSelectedKey());
+        assertNotNull(panel.getEditorArea());
+        assertEquals(funcDdl, panel.getEditorArea().getText());
+        assertTrue(panel.getEditorArea().isEditable(), "Function editor should be editable");
+        assertTrue(panel.getSaveBtn().isEnabled(), "Save button should be enabled for functions");
+
+        // When loading a table, it should be read-only schema
+        panel.addTableForTesting("products", "CREATE TABLE products (id INT);");
+        panel.loadObjectIntoEditor("Table: products");
+        assertEquals("Table: products", panel.getCurrentSelectedKey());
+        assertFalse(panel.getEditorArea().isEditable(), "Table DDL is generated and read-only");
+        assertFalse(panel.getSaveBtn().isEnabled(), "Save button should be disabled for table DDL");
+    }
+
+    @Test
+    void testFilterObjectsInTree() {
+        panel.addFunctionForTesting("calc_tax", "SELECT 1;");
+        panel.addFunctionForTesting("calc_discount", "SELECT 2;");
+        panel.addFunctionForTesting("send_email", "SELECT 3;");
+
+        // Filter for 'tax'
+        panel.buildTreeFromCache("tax");
+        DefaultMutableTreeNode root = (DefaultMutableTreeNode) panel.getTree().getModel().getRoot();
+
+        // Search for Functions node
+        DefaultMutableTreeNode funcsNode = null;
+        for (int i = 0; i < root.getChildCount(); i++) {
+            DefaultMutableTreeNode child = (DefaultMutableTreeNode) root.getChildAt(i);
+            if (child.toString().startsWith("Functions")) {
+                funcsNode = child;
+                break;
+            }
+        }
+
+        assertNotNull(funcsNode);
+        assertEquals(1, funcsNode.getChildCount(), "Should only display the matched function");
+        assertEquals("Function: calc_tax", funcsNode.getChildAt(0).toString());
+    }
+
+    @Test
+    void testSaveCurrentDefinitionExecution() throws Exception {
+        panel.addFunctionForTesting("create_temp_audit", "CREATE TABLE temp_audit (audit_id INT);");
+        panel.loadObjectIntoEditor("Function: create_temp_audit");
+
+        // Execute save (which runs the DDL against our SQLite database)
+        panel.saveCurrentDefinition();
+
+        // Allow worker to finish
+        Thread.sleep(300);
+
+        // Verify the table temp_audit was actually created in the DB!
+        try (Statement st = conn.createStatement();
+             var rs = st.executeQuery("SELECT count(*) FROM temp_audit;")) {
+            assertTrue(rs.next());
+            assertEquals(0, rs.getInt(1));
+        }
+    }
+}

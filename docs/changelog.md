@@ -1,8 +1,28 @@
 # SchemaSync Changelog & Version History
 
-**Current Version:** 2.4.6  
+**Current Version:** 2.4.7  
 **Author:** NSENGIYUMVA Christophe  
 *Copyright © 2026 NSENGIYUMVA Christophe. All rights reserved.*
+
+---
+
+## [v2.4.7] - 2026-11-30
+### Stored Functions Viewer, Routine Hierarchy & Interactive DDL Editor in Schema Dependencies Tab
+* **Dedicated Stored Functions & Routines Classification (`DependencyGraphPanel`):**
+  * **Categorical Distinction:** Separated routine extraction into distinct `Functions (N)` and `Procedures (N)` hierarchy nodes in the Schema Dependencies tree, replacing the generic routine dump.
+  * **Dialect-Aware Routine Extraction:**
+    * **PostgreSQL:** Queries `pg_proc` utilizing `pg_get_functiondef(p.oid)` and `p.prokind` (`'f'` vs `'p'`) to extract 100% executable `CREATE OR REPLACE FUNCTION ...` DDL complete with parameter modes, return types, language, and body. Includes legacy fallback for pre-PG11.
+    * **MySQL:** Queries `INFORMATION_SCHEMA.ROUTINES` by `ROUTINE_TYPE` and executes `SHOW CREATE FUNCTION` / `SHOW CREATE PROCEDURE` for full definition extraction.
+    * **ANSI SQL / Generic:** Extracts `ROUTINE_TYPE` ('FUNCTION' vs 'PROCEDURE') from `INFORMATION_SCHEMA.ROUTINES` and falls back cleanly to JDBC `DatabaseMetaData.getFunctions()` and `DatabaseMetaData.getProcedures()`.
+  * **Relational Function Dependencies:** Implemented bidirectional table dependency tracking (`functionDependencies` and `tableUsedByFunctions`), mapping functions referencing tables and tables utilized by functions with word-boundary regex detection.
+  * **Trigger Routine Enrichment:** Enhanced trigger definitions to automatically detect and inline the underlying PL/pgSQL function bodies invoked via `EXECUTE FUNCTION` / `EXECUTE PROCEDURE`.
+* **Interactive Code Inspector & Routine Editor (`DependencyGraphPanel`):**
+  * **Responsive Split View Architecture:** Converted `DependencyGraphPanel` into a continuous `JSplitPane` (tree on left, code inspector and editor on right).
+  * **Syntax-Highlighted Editor:** Powered by `RSyntaxTextArea` and `RTextScrollPane` with SQL syntax highlighting, line numbers, code folding, and caret positioning.
+  * **Live Save & Apply DDL Engine (Ctrl+S):** Directly executes edited `CREATE OR REPLACE` DDL against the live database connection, updating cached definitions and presenting inline status feedback (green for success, red banner with line-numbered error diagnostics on syntax failure).
+  * **Action Controls:** Added `💾 Save & Apply`, `🔄 Revert`, `📋 Copy DDL`, and `⛶ Pop-out Editor` for detached modal editing with expanded screen real estate.
+* **Release & Auto-Update Integrity:**
+  * Added comprehensive `SHA256SUMS` entries for both standard and versioned executable names (`SchemaSync.exe`, `SchemaSync-v2.4.7.exe`, `SchemaSync-Setup.exe`, `SchemaSync-Setup-v2.4.7.exe`) ensuring seamless 1-click update verification across all client versions.
 
 ---
 
