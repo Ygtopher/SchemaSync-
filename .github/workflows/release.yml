@@ -85,10 +85,27 @@ jobs:
           fi
         )
 
+    - name: Extract Detailed Release Notes from Changelog
+      shell: bash
+      run: |
+        mkdir -p release
+        TAG="${GITHUB_REF_NAME}"
+        awk -v tag="$TAG" '
+          index($0, "## [" tag "]") == 1 { found=1; print; next }
+          found && substr($0, 1, 4) == "## [" { exit }
+          found { print }
+        ' docs/changelog.md | sed '/^---$/d' > release/RELEASE_NOTES.md
+        if [ ! -s release/RELEASE_NOTES.md ]; then
+          echo "## SchemaSync ${TAG}" > release/RELEASE_NOTES.md
+          echo "" >> release/RELEASE_NOTES.md
+          echo "See [docs/changelog.md](https://github.com/${GITHUB_REPOSITORY}/blob/${TAG}/docs/changelog.md) for full release details." >> release/RELEASE_NOTES.md
+        fi
+
     - name: Upload GitHub Release Assets
       uses: softprops/action-gh-release@v2
       with:
+        name: SchemaSync ${{ github.ref_name }}
+        body_path: release/RELEASE_NOTES.md
         files: |
           release/dist/*
           release/jpackage/*
-        generate_release_notes: true
