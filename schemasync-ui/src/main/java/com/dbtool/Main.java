@@ -32,7 +32,7 @@ import com.dbtool.session.SessionManager;
 import com.dbtool.ui.components.SessionTabBar;
 
 public class Main extends JFrame {
-    public static final String APP_VERSION = "2.4.12";
+    public static final String APP_VERSION = "2.4.13";
     private JTabbedPane tabbedPane;
     private com.dbtool.panels.MultiTabContainer<BrowseTab> browseTabContainer;
     private com.dbtool.panels.MultiTabContainer<VisualJoinTab> joinTabContainer;
@@ -205,6 +205,21 @@ public class Main extends JFrame {
                 }
             });
             popupMenu.add(copyUpdateItem);
+
+            JMenuItem copyDeleteItem = new JMenuItem("Copy Row as SQL DELETE");
+            copyDeleteItem.addActionListener(e -> {
+                int[] rows = this.getSelectedRows();
+                if (rows.length == 0 || tableNameSupplier == null) return;
+                String tableName = tableNameSupplier.get();
+                if (tableName == null) return;
+
+                String sql = com.dbtool.util.SqlInsertGenerator.generateDeleteStatements(this, rows, tableName, dbManager);
+                if (!sql.isEmpty()) {
+                    java.awt.Toolkit.getDefaultToolkit().getSystemClipboard().setContents(
+                        new java.awt.datatransfer.StringSelection(sql), null);
+                }
+            });
+            popupMenu.add(copyDeleteItem);
 
             JMenuItem copyJsonItem = new JMenuItem("Copy Selected as JSON Array");
             copyJsonItem.addActionListener(e -> {

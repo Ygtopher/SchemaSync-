@@ -1911,6 +1911,18 @@ public class SqlEditorPanel extends JPanel {
                 }
             });
             popup.add(copyUpdate);
+
+            JMenuItem copyDelete = new JMenuItem("Copy Row as SQL DELETE");
+            copyDelete.addActionListener(e -> {
+                int[] rows = table.getSelectedRows();
+                if (rows.length == 0) return;
+                String deleteSql = SqlInsertGenerator.generateDeleteStatements(table, rows, detectedTable, dbManager);
+                if (!deleteSql.isEmpty()) {
+                    Toolkit.getDefaultToolkit().getSystemClipboard().setContents(
+                        new java.awt.datatransfer.StringSelection(deleteSql), null);
+                }
+            });
+            popup.add(copyDelete);
         }
 
         JMenuItem copyJson = new JMenuItem("Copy Selected as JSON Array");

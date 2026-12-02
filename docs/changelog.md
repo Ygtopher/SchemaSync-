@@ -1,8 +1,22 @@
 # SchemaSync Changelog & Version History
 
-**Current Version:** 2.4.12  
+**Current Version:** 2.4.13  
 **Author:** NSENGIYUMVA Christophe  
 *Copyright © 2026 NSENGIYUMVA Christophe. All rights reserved.*
+
+---
+
+## [v2.4.13] - 2026-12-02
+### Copy Row as SQL DELETE in Table & SQL Editor Context Menus
+
+#### ✨ New Feature: Copy Row as SQL DELETE (`SqlInsertGenerator`, `Main`, `SqlEditorPanel`)
+* **Context Menu Action:** Added **`Copy Row as SQL DELETE`** directly beneath **`Copy Row as SQL UPDATE`** in the right-click context menu of both the **Browse & Search** data grid and **SQL Editor** result grids.
+* **Primary-Key Targeted `DELETE` Generation (`SqlInsertGenerator.generateDeleteStatements`):**
+  * Automatically resolves single and composite primary keys via live schema metadata (with `id` heuristic fallback) to generate clean `DELETE FROM <table> WHERE <pk> = '<val>';` statements.
+  * Supports multi-row selection (generating one clean `DELETE` statement per selected row).
+  * **Safe No-PK Fallback:** For tables without a primary key, matches all columns belonging to that table in the `WHERE` clause so the generated `DELETE` statement targets only the exact selected row.
+  * Properly handles `NULL` values (`IS NULL`), single-quote escaping (`''`), dialect identifier quoting, and filters out columns from unrelated joined tables.
+* **Automated Unit Tests (`SqlInsertGeneratorTest`):** Added test coverage for single-row, multi-row, no-PK fallback, `NULL` / quote escaping, and joined-table column filtering.
 
 ---
 

@@ -8,11 +8,11 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Utility for generating clean, database-compatible SQL INSERT/UPDATE statements,
+ * Utility for generating clean, database-compatible SQL INSERT/UPDATE/DELETE statements,
  * JSON payloads, Markdown tables, and live selection telemetry from JTable row data.
  * Supports:
  * - Skipping primary key / identity / auto-increment columns on INSERT (user requested)
- * - Generating targeted SQL UPDATE statements keyed on primary key columns
+ * - Generating targeted SQL UPDATE & DELETE statements keyed on primary key columns
  * - Exporting selected rows as JSON Array or GitHub Markdown Table
  * - Live numeric/cell selection summary statistics (Count, Sum, Avg, Min, Max, Nulls)
  *
@@ -176,6 +176,86 @@ public class SqlInsertGenerator {
                 }
             }
             sql.append(" WHERE ");
+            for (int i = 0; i < whereColIndices.size(); i++) {
+                if (i > 0) sql.append(" AND ");
+                String col = whereColNames.get(i);
+                sql.append(dbManager != null ? dbManager.quoteColumnName(col) : quoteIdentifier(col));
+                Object val = table.getValueAt(row, whereColIndices.get(i));
+                if (val == null) {
+                    sql.append(" IS NULL");
+                } else {
+                    sql.append(" = '").append(val.toString().replace("'", "''")).append("'");
+                }
+            }
+            sql.append(";\n");
+            sb.append(sql);
+        }
+
+        return sb.toString();
+    }
+
+    /**
+     * Generates targeted SQL DELETE statements for the selected rows of a table, keyed on
+     * primary key columns (or all table columns as a safe fallback when no primary key is present).
+     */
+    public static String generateDeleteStatements(JTable table, int[] selectedRows, String tableName, DatabaseManager dbManager) {
+        if (table == null || selectedRows == null || selectedRows.length == 0 || tableName == null || tableName.trim().isEmpty()) {
+            return "";
+        }
+
+        List<String> pks = resolvePrimaryKeys(table, tableName, dbManager, true);
+        String baseTableName = tableName.contains(".") ? tableName.substring(tableName.lastIndexOf(".") + 1) : tableName;
+
+        List<Integer> whereColIndices = new ArrayList<>();
+        List<String> whereColNames = new ArrayList<>();
+        List<Integer> fallbackColIndices = new ArrayList<>();
+        List<String> fallbackColNames = new ArrayList<>();
+
+        for (int c = 0; c < table.getColumnCount(); c++) {
+            String rawColName = table.getColumnName(c);
+            String actualCol = rawColName;
+            if (rawColName.contains(".")) {
+                String[] p = rawColName.split("\\.", 2);
+                if (p.length == 2) {
+                    if (!p[0].equalsIgnoreCase(tableName) && !p[0].equalsIgnoreCase(baseTableName)) {
+                        continue; // Column belongs to another joined table
+                    }
+                    actualCol = p[1];
+                }
+            }
+
+            fallbackColIndices.add(c);
+            fallbackColNames.add(actualCol);
+
+            if (isPrimaryKeyColumn(actualCol, pks)) {
+                whereColIndices.add(c);
+                whereColNames.add(actualCol);
+            }
+        }
+
+        // Safe fallback: if no primary key column was found, match all columns belonging to this table
+        // so the generated DELETE targets the exact row rather than deleting unrelated records.
+        if (whereColIndices.isEmpty()) {
+            if (!fallbackColIndices.isEmpty()) {
+                whereColIndices.addAll(fallbackColIndices);
+                whereColNames.addAll(fallbackColNames);
+            } else if (table.getColumnCount() > 0) {
+                whereColIndices.add(0);
+                String firstCol = table.getColumnName(0);
+                if (firstCol.contains(".")) firstCol = firstCol.substring(firstCol.lastIndexOf(".") + 1);
+                whereColNames.add(firstCol);
+            }
+        }
+
+        if (whereColIndices.isEmpty()) {
+            return "";
+        }
+
+        String quotedTable = dbManager != null ? dbManager.quoteTableName(tableName) : quoteIdentifier(tableName);
+        StringBuilder sb = new StringBuilder();
+
+        for (int row : selectedRows) {
+            StringBuilder sql = new StringBuilder("DELETE FROM ").append(quotedTable).append(" WHERE ");
             for (int i = 0; i < whereColIndices.size(); i++) {
                 if (i > 0) sql.append(" AND ");
                 String col = whereColNames.get(i);

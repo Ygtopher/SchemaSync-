@@ -155,6 +155,48 @@ public class SqlInsertGeneratorTest {
     }
 
     @Test
+    public void testGenerateDeleteStatementsSingleAndMultiRow() {
+        String[] cols = new String[]{"id", "first_name", "salary"};
+        DefaultTableModel model = new DefaultTableModel(cols, 0);
+        model.addRow(new Object[]{7, "Elena", 95000});
+        model.addRow(new Object[]{8, "Marcus", 82000});
+
+        JTable table = new JTable(model);
+        String singleSql = SqlInsertGenerator.generateDeleteStatements(table, new int[]{0}, "employees", dbManager);
+        assertEquals("DELETE FROM employees WHERE id = '7';\n", singleSql);
+
+        String multiSql = SqlInsertGenerator.generateDeleteStatements(table, new int[]{0, 1}, "employees", dbManager);
+        String[] lines = multiSql.trim().split("\\r?\\n");
+        assertEquals(2, lines.length);
+        assertEquals("DELETE FROM employees WHERE id = '7';", lines[0]);
+        assertEquals("DELETE FROM employees WHERE id = '8';", lines[1]);
+    }
+
+    @Test
+    public void testGenerateDeleteStatementsFallbackWithoutPkNullAndQuoteEscaping() {
+        // Table without primary key or 'id' column -> safely matches all columns of that table
+        String[] cols = new String[]{"audit_key", "actor", "note"};
+        DefaultTableModel model = new DefaultTableModel(cols, 0);
+        model.addRow(new Object[]{"k-1", "O'Connor", null});
+
+        JTable table = new JTable(model);
+        String deleteSql = SqlInsertGenerator.generateDeleteStatements(table, new int[]{0}, "audit_log", null);
+        assertEquals("DELETE FROM \"audit_log\" WHERE \"audit_key\" = 'k-1' AND \"actor\" = 'O''Connor' AND \"note\" IS NULL;\n", deleteSql);
+    }
+
+    @Test
+    public void testGenerateDeleteStatementsFiltersJoinedColumns() {
+        String[] cols = new String[]{"employees.id", "employees.first_name", "departments.dept_name"};
+        DefaultTableModel model = new DefaultTableModel(cols, 0);
+        model.addRow(new Object[]{15, "Diana", "Finance"});
+
+        JTable table = new JTable(model);
+        String deleteSql = SqlInsertGenerator.generateDeleteStatements(table, new int[]{0}, "employees", dbManager);
+        assertEquals("DELETE FROM employees WHERE id = '15';\n", deleteSql);
+        assertFalse(deleteSql.contains("dept_name"));
+    }
+
+    @Test
     public void testGenerateJsonArrayAndMarkdownAndStats() {
         String[] cols = new String[]{"id", "first_name", "salary"};
         DefaultTableModel model = new DefaultTableModel(cols, 0);
