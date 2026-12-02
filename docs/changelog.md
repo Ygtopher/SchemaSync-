@@ -1,8 +1,24 @@
 # SchemaSync Changelog & Version History
 
-**Current Version:** 2.4.11  
+**Current Version:** 2.4.12  
 **Author:** NSENGIYUMVA Christophe  
 *Copyright © 2026 NSENGIYUMVA Christophe. All rights reserved.*
+
+---
+
+## [v2.4.12] - 2026-12-02
+### Fixed Export XLSX in SQL Editor, Table Browser & Visual Join Builder (`commons-compress` 1.25.0 Fix)
+
+#### 🛠️ Critical Bug Fix: Export XLSX (`pom.xml`, `ExportUtil`, `SqlEditorPanel`)
+* **Root Cause Fixed:** `org.redline-rpm:redline:1.2.10` in `schemasync-ui` transitively downgraded `org.apache.commons:commons-compress` from `1.25.0` (required by Apache POI `5.2.5`) to `1.21`. At runtime, `SXSSFWorkbook.write()` threw `java.lang.NoSuchMethodError: ZipArchiveOutputStream.putArchiveEntry(ZipArchiveEntry)`—which was not caught by `catch (Exception)`, causing the **Export XLSX** button in SQL Editor, Browse & Search, and Visual Join Builder to silently fail after choosing a save file.
+* **Dependency Pinning & 1-Click Patch Upgrade:**
+  * Pinned `org.apache.commons:commons-compress:1.25.0` in root `pom.xml` `<dependencyManagement>` and excluded the outdated transitive `1.21` from `redline`.
+  * Bundled `org/apache/commons/compress/**` (1.25.0) into `SchemaSync-patch.jar` so existing installations upgrading via **1-Click Instant Patch & Restart** immediately receive the fixed `commons-compress` classes without requiring a full reinstall.
+* **Hardened Excel & Query Result Exporting (`ExportUtil`, `ExcelExporter`, `SqlEditorPanel`):**
+  * Automatically appends `.xlsx` / `.csv` extension when omitted in the Save dialog.
+  * Preserves native Excel numeric and boolean cell types, safely truncates cell text exceeding Excel's 32,767-character limit (preventing crashes on large JSON/TEXT columns), and properly disposes temporary SXSSF streaming files.
+  * Displays clear feedback when clicking Export without an active query result grid and catches `Throwable` so errors are never silently swallowed.
+* **Automated Verification (`ExportUtilTest`):** Added unit test coverage verifying end-to-end `.xlsx` generation and read-back with Apache POI `XSSFWorkbook`, plus shaded JAR & delta-patch runtime verification.
 
 ---
 

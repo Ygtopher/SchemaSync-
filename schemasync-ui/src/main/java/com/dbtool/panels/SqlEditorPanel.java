@@ -613,14 +613,17 @@ public class SqlEditorPanel extends JPanel {
         exportCsvBtn.addActionListener(e -> {
             JTable t = getActiveResultTable();
             if (t != null) ExportUtil.exportCsv(t, this);
+            else JOptionPane.showMessageDialog(this, "No query results to export. Run a SELECT query first.", "Nothing to Export", JOptionPane.INFORMATION_MESSAGE);
         });
         exportXlsxBtn.addActionListener(e -> {
             JTable t = getActiveResultTable();
             if (t != null) ExportUtil.exportExcel(t, this);
+            else JOptionPane.showMessageDialog(this, "No query results to export. Run a SELECT query first.", "Nothing to Export", JOptionPane.INFORMATION_MESSAGE);
         });
         exportPdfBtn.addActionListener(e -> {
             JTable t = getActiveResultTable();
             if (t != null) ExportUtil.exportPdf(t, this);
+            else JOptionPane.showMessageDialog(this, "No query results to export. Run a SELECT query first.", "Nothing to Export", JOptionPane.INFORMATION_MESSAGE);
         });
         chartBtn.addActionListener(e -> {
             JTable t = getActiveResultTable();

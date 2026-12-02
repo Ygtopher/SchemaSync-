@@ -1,6 +1,6 @@
 # SchemaSync Codebase, Module & Function Map
 
-**Version:** 2.4.11  
+**Version:** 2.4.12  
 **Creator & Lead Architect:** NSENGIYUMVA Christophe  
 *Copyright © 2026 NSENGIYUMVA Christophe. All rights reserved.*
 
@@ -8,7 +8,7 @@
 
 ## 1. Architectural Map & Component Topology
 
-SchemaSync v2.4.11 is organized across 3 decoupled Maven modules (`schemasync-core`, `schemasync-cli`, `schemasync-ui`) enforcing clean separation between headless logic, command-line automation, and presentation:
+SchemaSync v2.4.12 is organized across 3 decoupled Maven modules (`schemasync-core`, `schemasync-cli`, `schemasync-ui`) enforcing clean separation between headless logic, command-line automation, and presentation:
 
 ```mermaid
 graph TD

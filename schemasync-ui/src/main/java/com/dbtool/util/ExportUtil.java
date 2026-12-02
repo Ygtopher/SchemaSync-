@@ -12,12 +12,29 @@ import java.nio.charset.StandardCharsets;
 
 public class ExportUtil {
 
+    private static final int EXCEL_MAX_CELL_CHARS = 32767;
+
+    private static File ensureExtension(File file, String ext) {
+        if (file == null) return null;
+        String lower = file.getName().toLowerCase();
+        String dotted = ext.startsWith(".") ? ext.toLowerCase() : "." + ext.toLowerCase();
+        if (!lower.endsWith(dotted)) {
+            return new File(file.getParentFile(), file.getName() + dotted);
+        }
+        return file;
+    }
+
     public static void exportCsv(JTable table, java.awt.Component parent) {
+        if (table == null || table.getModel() == null || table.getModel().getColumnCount() == 0) {
+            JOptionPane.showMessageDialog(parent, "No query results to export. Run a SELECT query first.", "Nothing to Export", JOptionPane.INFORMATION_MESSAGE);
+            return;
+        }
         JFileChooser fc = new JFileChooser();
         fc.setSelectedFile(new File("export.csv"));
         if (fc.showSaveDialog(parent) != JFileChooser.APPROVE_OPTION) return;
+        File dest = ensureExtension(fc.getSelectedFile(), ".csv");
         try (PrintWriter pw = new PrintWriter(new OutputStreamWriter(
-                new FileOutputStream(fc.getSelectedFile()), StandardCharsets.UTF_8))) {
+                new FileOutputStream(dest), StandardCharsets.UTF_8))) {
             TableModel m = table.getModel();
             // Header
             for (int c = 0; c < m.getColumnCount(); c++) {
@@ -35,19 +52,39 @@ public class ExportUtil {
                 pw.println();
             }
             AppUsageTracker.recordExport("CSV");
-            JOptionPane.showMessageDialog(parent, "Exported to " + fc.getSelectedFile().getName());
-        } catch (Exception ex) {
+            JOptionPane.showMessageDialog(parent, "Exported " + m.getRowCount() + " row(s) to " + dest.getName());
+        } catch (Throwable ex) {
             JOptionPane.showMessageDialog(parent, "Export failed: " + ex.getMessage(), "Error", JOptionPane.ERROR_MESSAGE);
         }
     }
 
     public static void exportExcel(JTable table, java.awt.Component parent) {
+        if (table == null || table.getModel() == null || table.getModel().getColumnCount() == 0) {
+            JOptionPane.showMessageDialog(parent, "No query results to export. Run a SELECT query first.", "Nothing to Export", JOptionPane.INFORMATION_MESSAGE);
+            return;
+        }
         JFileChooser fc = new JFileChooser();
         fc.setSelectedFile(new File("export.xlsx"));
         if (fc.showSaveDialog(parent) != JFileChooser.APPROVE_OPTION) return;
-        try (Workbook wb = new SXSSFWorkbook(100)) {
+        File dest = ensureExtension(fc.getSelectedFile(), ".xlsx");
+        try {
+            int rows = exportExcelToFile(table, dest);
+            AppUsageTracker.recordExport("Excel");
+            JOptionPane.showMessageDialog(parent, "Exported " + rows + " row(s) to " + dest.getName());
+        } catch (Throwable ex) {
+            JOptionPane.showMessageDialog(parent, "Export failed: " + ex.getMessage(), "Error", JOptionPane.ERROR_MESSAGE);
+        }
+    }
+
+    /**
+     * Writes the contents of a JTable's TableModel to an Excel (.xlsx) workbook using Apache POI SXSSF streaming.
+     * Safely formats numbers/booleans, guards against Excel's 32,767-character cell limit, and disposes temp files.
+     */
+    public static int exportExcelToFile(JTable table, File destFile) throws IOException {
+        TableModel m = table.getModel();
+        SXSSFWorkbook wb = new SXSSFWorkbook(100);
+        try {
             Sheet sheet = wb.createSheet("Data");
-            TableModel m = table.getModel();
             // Header row
             Row header = sheet.createRow(0);
             CellStyle headerStyle = wb.createCellStyle();
@@ -56,25 +93,44 @@ public class ExportUtil {
             headerStyle.setFont(font);
             for (int c = 0; c < m.getColumnCount(); c++) {
                 Cell cell = header.createCell(c);
-                cell.setCellValue(m.getColumnName(c));
+                String colName = m.getColumnName(c);
+                cell.setCellValue(colName == null ? "" : colName);
                 cell.setCellStyle(headerStyle);
             }
             // Data rows
-            for (int r = 0; r < m.getRowCount(); r++) {
+            int rowCount = m.getRowCount();
+            for (int r = 0; r < rowCount; r++) {
                 Row row = sheet.createRow(r + 1);
                 for (int c = 0; c < m.getColumnCount(); c++) {
                     Object val = m.getValueAt(r, c);
-                    row.createCell(c).setCellValue(val == null ? "" : val.toString());
+                    Cell cell = row.createCell(c);
+                    if (val instanceof Number) {
+                        double num = ((Number) val).doubleValue();
+                        if (Double.isFinite(num)) {
+                            cell.setCellValue(num);
+                        } else {
+                            cell.setCellValue(val.toString());
+                        }
+                    } else if (val instanceof Boolean) {
+                        cell.setCellValue((Boolean) val);
+                    } else if (val != null) {
+                        String s = val.toString();
+                        if (s.length() > EXCEL_MAX_CELL_CHARS) {
+                            s = s.substring(0, EXCEL_MAX_CELL_CHARS - 3) + "...";
+                        }
+                        cell.setCellValue(s);
+                    } else {
+                        cell.setCellValue("");
+                    }
                 }
             }
-            // Auto-size columns removed for performance
-            try (FileOutputStream fos = new FileOutputStream(fc.getSelectedFile())) {
+            try (FileOutputStream fos = new FileOutputStream(destFile)) {
                 wb.write(fos);
             }
-            AppUsageTracker.recordExport("Excel");
-            JOptionPane.showMessageDialog(parent, "Exported to " + fc.getSelectedFile().getName());
-        } catch (Exception ex) {
-            JOptionPane.showMessageDialog(parent, "Export failed: " + ex.getMessage(), "Error", JOptionPane.ERROR_MESSAGE);
+            return rowCount;
+        } finally {
+            try { wb.dispose(); } catch (Throwable ignored) {}
+            try { wb.close(); } catch (Throwable ignored) {}
         }
     }
 

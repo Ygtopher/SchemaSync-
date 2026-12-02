@@ -41,11 +41,20 @@ public class ExcelExporter implements DataExporter {
                     Cell cell = row.createCell(i);
                     Object val = r.getValue(i);
                     if (val instanceof Number) {
-                        cell.setCellValue(((Number) val).doubleValue());
+                        double num = ((Number) val).doubleValue();
+                        if (Double.isFinite(num)) {
+                            cell.setCellValue(num);
+                        } else {
+                            cell.setCellValue(val.toString());
+                        }
                     } else if (val instanceof Boolean) {
                         cell.setCellValue((Boolean) val);
                     } else if (val != null) {
-                        cell.setCellValue(val.toString());
+                        String s = val.toString();
+                        if (s.length() > 32767) {
+                            s = s.substring(0, 32764) + "...";
+                        }
+                        cell.setCellValue(s);
                     }
                 }
             }
