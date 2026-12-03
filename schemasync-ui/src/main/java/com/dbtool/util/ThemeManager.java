@@ -19,7 +19,9 @@ import java.nio.charset.StandardCharsets;
 import java.util.Collections;
 import java.util.Enumeration;
 import java.util.List;
+import java.util.Map;
 import java.util.Properties;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 
 /**
@@ -114,6 +116,31 @@ public class ThemeManager {
     private static final String PREF_KEY_WALLPAPER_PATH = "theme.wallpaperPath";
     private static File preferencesFile = new File(System.getProperty("user.home"), ".dbtool/ui_preferences.properties");
     private static volatile boolean preferencesLoaded = false;
+    private static final Map<String, FontUIResource> COMPOSITE_FONT_CACHE = new ConcurrentHashMap<>();
+
+    private static final String[] PRIMARY_FONT_KEYS = {
+            "defaultFont",
+            "Label.font",
+            "Button.font",
+            "ToggleButton.font",
+            "CheckBox.font",
+            "RadioButton.font",
+            "ComboBox.font",
+            "TextField.font",
+            "PasswordField.font",
+            "TextArea.font",
+            "TabbedPane.font",
+            "Table.font",
+            "TableHeader.font",
+            "Tree.font",
+            "List.font",
+            "Menu.font",
+            "MenuItem.font",
+            "CheckBoxMenuItem.font",
+            "PopupMenu.font",
+            "ToolTip.font",
+            "TitledBorder.font"
+    };
 
     /**
      * All UIDefaults keys customized by Glass themes. Cleared before every
@@ -505,7 +532,7 @@ public class ThemeManager {
         for (ThemePreset preset : ThemePreset.values()) {
             if (preset.getGlassStyle() == GlassStyle.NONE) {
                 JCheckBoxMenuItem item = new JCheckBoxMenuItem(preset.getDisplayName(), preset == currentPreset);
-                item.addActionListener(e -> setPreset(preset, toggleButton));
+                item.addActionListener(e -> SwingUtilities.invokeLater(() -> setPreset(preset, toggleButton)));
                 menu.add(item);
             }
         }
@@ -519,7 +546,7 @@ public class ThemeManager {
         for (ThemePreset preset : ThemePreset.values()) {
             if (preset.getGlassStyle() != GlassStyle.NONE) {
                 JCheckBoxMenuItem item = new JCheckBoxMenuItem(preset.getDisplayName(), preset == currentPreset);
-                item.addActionListener(e -> setPreset(preset, toggleButton));
+                item.addActionListener(e -> SwingUtilities.invokeLater(() -> setPreset(preset, toggleButton)));
                 menu.add(item);
             }
         }
@@ -539,14 +566,14 @@ public class ThemeManager {
             final float op = opacities[i];
             boolean active = Math.abs(windowOpacity - op) < 0.025f;
             JCheckBoxMenuItem opItem = new JCheckBoxMenuItem(opacityLabels[i], active);
-            opItem.addActionListener(e -> setWindowOpacity(op, toggleButton));
+            opItem.addActionListener(e -> SwingUtilities.invokeLater(() -> setWindowOpacity(op, toggleButton)));
             opacityMenu.add(opItem);
         }
         transparencyMenu.add(opacityMenu);
         transparencyMenu.addSeparator();
 
         JCheckBoxMenuItem backdropToggle = new JCheckBoxMenuItem("🌌 Frosted Wallpaper Blur Backdrop", wallpaperBackdropEnabled);
-        backdropToggle.addActionListener(e -> setWallpaperBackdropEnabled(backdropToggle.isSelected(), toggleButton));
+        backdropToggle.addActionListener(e -> SwingUtilities.invokeLater(() -> setWallpaperBackdropEnabled(backdropToggle.isSelected(), toggleButton)));
         transparencyMenu.add(backdropToggle);
 
         JMenuItem pickWallpaperItem = new JMenuItem("🖼️ Choose Custom Backdrop Image...");
@@ -555,7 +582,7 @@ public class ThemeManager {
 
         JMenuItem autoWallpaperItem = new JMenuItem("🖥️ Use Desktop Wallpaper / Scenic (Auto)");
         autoWallpaperItem.setEnabled(wallpaperPath != null && !wallpaperPath.isBlank());
-        autoWallpaperItem.addActionListener(e -> setWallpaperPath("", toggleButton));
+        autoWallpaperItem.addActionListener(e -> SwingUtilities.invokeLater(() -> setWallpaperPath("", toggleButton)));
         transparencyMenu.add(autoWallpaperItem);
 
         menu.add(transparencyMenu);
@@ -572,7 +599,7 @@ public class ThemeManager {
             final float sc = scales[i];
             boolean active = Math.abs(uiScaleFactor - sc) < 0.03f;
             JCheckBoxMenuItem scaleItem = new JCheckBoxMenuItem(labels[i], active);
-            scaleItem.addActionListener(e -> setUiScaleFactor(sc, toggleButton));
+            scaleItem.addActionListener(e -> SwingUtilities.invokeLater(() -> setUiScaleFactor(sc, toggleButton)));
             menu.add(scaleItem);
         }
 
@@ -719,13 +746,22 @@ public class ThemeManager {
             UIManager.put("PopupMenu.consumeEventOnClose", false);
             UIManager.put("ComboBox.showPopupOnNavigation", false);
 
-            FlatLaf.updateUI();
-            com.dbtool.ui.components.UiIconFactory.clearCache();
+            // Pre-warm blurred backdrop off-EDT if switching to Transparent Frosted Glass
+            if (isTransparentFrostedTheme() && isWallpaperBackdropEnabled()) {
+                com.dbtool.ui.components.FrostedBackdropManager.preloadAsync(isDarkMode, ThemeManager::repaintAllVisibleWindows);
+            }
 
+            // FlatLaf.updateUI() already updates every Swing window's UI tree once (avoid double updateComponentTreeUI!)
+            com.dbtool.ui.components.UiIconFactory.clearCache();
+            FlatLaf.updateUI();
+
+            boolean anyNativeStyleChanged = false;
             for (Window window : Window.getWindows()) {
-                SwingUtilities.updateComponentTreeUI(window);
+                if (!window.isDisplayable()) continue;
                 syncComponentTreeThemeColors(window);
-                WindowsDwmBackdrop.applyToWindow(window, getGlassStyle(), isDarkMode, getEffectiveWindowOpacity());
+                if (WindowsDwmBackdrop.applyToWindow(window, getGlassStyle(), isDarkMode, getEffectiveWindowOpacity())) {
+                    anyNativeStyleChanged = true;
+                }
             }
 
             // Notify theme listeners AFTER Swing's component tree UI refresh so custom panels
@@ -738,11 +774,31 @@ public class ThemeManager {
                 }
             }
 
-            for (Window window : Window.getWindows()) {
-                window.repaint();
+            repaintAllVisibleWindows();
+            // When Windows toggles WS_EX_LAYERED or DWM backdrop on a live Direct3D HWND,
+            // schedule a full-frame RepaintManager dirty pass on the next EDT tick so zero blank regions remain.
+            if (anyNativeStyleChanged) {
+                SwingUtilities.invokeLater(ThemeManager::repaintAllVisibleWindows);
             }
         } catch (Exception ex) {
             ex.printStackTrace();
+        }
+    }
+
+    /**
+     * Forces a clean full-window repaint across all visible windows, marking each JRootPane
+     * completely dirty so Windows D3D/layered surface transitions never leave half-painted regions.
+     */
+    public static void repaintAllVisibleWindows() {
+        for (Window window : Window.getWindows()) {
+            if (!window.isDisplayable() || !window.isVisible()) continue;
+            if (window instanceof RootPaneContainer rpc && rpc.getRootPane() != null) {
+                JRootPane rp = rpc.getRootPane();
+                RepaintManager.currentManager(rp).markCompletelyDirty(rp);
+                rp.revalidate();
+                rp.repaint();
+            }
+            window.repaint();
         }
     }
 
@@ -836,15 +892,21 @@ public class ThemeManager {
     }
 
     /**
-     * Returns a composite UI font that preserves OS emoji and symbol fallback chains
-     * (Segoe UI Emoji / Segoe UI Symbol / Apple Color Emoji / Noto Emoji) instead of
-     * stripping fallbacks like {@code new Font("Segoe UI", ...)} does.
+     * Returns a cached composite UI font that preserves OS emoji and symbol fallback chains
+     * (Segoe UI Emoji / Segoe UI Symbol / Apple Color Emoji / Noto Emoji) without querying
+     * OS font tables repeatedly during theme switches.
      */
     public static Font getUiFont(int style, int size) {
         int scaled = Math.max(10, Math.round(size * uiScaleFactor));
         Font base = UIManager.getFont("defaultFont");
         String family = base != null ? base.getFamily() : "Segoe UI";
-        return FontUtils.getCompositeFont(family, style, scaled);
+        return getCachedCompositeFont(family, style, scaled);
+    }
+
+    private static FontUIResource getCachedCompositeFont(String family, int style, int size) {
+        String key = family + "|" + style + "|" + size;
+        return COMPOSITE_FONT_CACHE.computeIfAbsent(key,
+                k -> new FontUIResource(FontUtils.getCompositeFont(family, style, size)));
     }
 
     public static Font getUiFont(int style, float size) {
@@ -862,18 +924,15 @@ public class ThemeManager {
     private static void applyFontScaling() {
         int scaledSize = Math.max(11, Math.round(baseFontSize * uiScaleFactor));
         Font defaultFont = UIManager.getFont("defaultFont");
-        if (defaultFont != null) {
-            Font composite = FontUtils.getCompositeFont(defaultFont.getFamily(), defaultFont.getStyle(), scaledSize);
-            UIManager.put("defaultFont", new FontUIResource(composite));
-        }
-        Enumeration<Object> keys = UIManager.getDefaults().keys();
-        for (Object key : Collections.list(keys)) {
-            Object value = UIManager.get(key);
-            if (value instanceof FontUIResource) {
-                FontUIResource orig = (FontUIResource) value;
-                Font composite = FontUtils.getCompositeFont(orig.getFamily(), orig.getStyle(), scaledSize);
-                UIManager.put(key, new FontUIResource(composite));
-            }
+        String baseFamily = defaultFont != null ? defaultFont.getFamily() : "Segoe UI";
+        FontUIResource plainFont = getCachedCompositeFont(baseFamily, Font.PLAIN, scaledSize);
+        UIManager.put("defaultFont", plainFont);
+
+        // Update only core Swing component font keys using the cached composite font
+        // instead of iterating all ~1,400 lazy UIDefaults entries on every theme switch.
+        for (String key : PRIMARY_FONT_KEYS) {
+            if ("defaultFont".equals(key)) continue;
+            UIManager.put(key, plainFont);
         }
     }
 }

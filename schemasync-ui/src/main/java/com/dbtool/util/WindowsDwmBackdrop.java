@@ -4,12 +4,16 @@ import com.sun.jna.Library;
 import com.sun.jna.Native;
 import com.sun.jna.Pointer;
 import com.sun.jna.platform.win32.User32;
+import com.sun.jna.platform.win32.WinDef;
 import com.sun.jna.platform.win32.WinDef.HWND;
 import com.sun.jna.platform.win32.WinUser;
 import com.sun.jna.ptr.IntByReference;
 
 import java.awt.GraphicsEnvironment;
 import java.awt.Window;
+import java.util.Collections;
+import java.util.Map;
+import java.util.WeakHashMap;
 
 /**
  * Optional, best-effort Windows 10/11 DWM & Layered Window integration:
@@ -37,20 +41,42 @@ public final class WindowsDwmBackdrop {
         int DwmSetWindowAttribute(HWND hwnd, int dwAttribute, Pointer pvAttribute, int cbAttribute);
     }
 
+    private static final int RDW_INVALIDATE = 0x0001;
+    private static final int RDW_ERASE = 0x0004;
+    private static final int RDW_ALLCHILDREN = 0x0080;
+    private static final int RDW_FRAME = 0x0400;
+
     private static final boolean IS_WINDOWS =
             System.getProperty("os.name", "").toLowerCase().contains("win");
 
+    private static final Map<Window, String> LAST_APPLIED_STATE =
+            Collections.synchronizedMap(new WeakHashMap<>());
+
     private WindowsDwmBackdrop() {}
 
-    public static void applyToWindow(Window window, ThemeManager.GlassStyle glassStyle, boolean darkMode) {
-        applyToWindow(window, glassStyle, darkMode, ThemeManager.getEffectiveWindowOpacity());
+    public static boolean applyToWindow(Window window, ThemeManager.GlassStyle glassStyle, boolean darkMode) {
+        return applyToWindow(window, glassStyle, darkMode, ThemeManager.getEffectiveWindowOpacity());
     }
 
-    public static void applyToWindow(Window window, ThemeManager.GlassStyle glassStyle, boolean darkMode, float effectiveOpacity) {
+    /**
+     * Applies Windows DWM dark/light titlebar, backdrop hint, and optional layered see-through opacity.
+     *
+     * @return {@code true} if a native window style or DWM attribute actually changed (signaling Swing
+     *         to perform a full-frame dirty repaint so Direct3D surfaces never show blank regions).
+     */
+    public static boolean applyToWindow(Window window, ThemeManager.GlassStyle glassStyle, boolean darkMode, float effectiveOpacity) {
         if (window == null || !window.isDisplayable() || GraphicsEnvironment.isHeadless()) {
-            return;
+            return false;
         }
         float clampedOpacity = Math.max(0.65f, Math.min(1.0f, effectiveOpacity));
+        int alphaInt = Math.max(165, Math.min(255, Math.round(clampedOpacity * 255f)));
+        boolean wantTranslucent = (glassStyle == ThemeManager.GlassStyle.TRANSPARENT_FROSTED && clampedOpacity < 0.995f);
+
+        String stateKey = (glassStyle != null ? glassStyle.name() : "NONE")
+                + "|" + darkMode + "|" + (wantTranslucent ? alphaInt : 255);
+        if (stateKey.equals(LAST_APPLIED_STATE.get(window))) {
+            return false;
+        }
 
         if (!IS_WINDOWS) {
             // Best-effort cross-platform fallback for undecorated frames on Linux/macOS
@@ -63,12 +89,14 @@ public final class WindowsDwmBackdrop {
             } catch (Throwable ignored) {
                 // Ignore on non-translucent graphics devices
             }
-            return;
+            LAST_APPLIED_STATE.put(window, stateKey);
+            return false;
         }
 
+        boolean nativeStyleFlipped = false;
         try {
             Pointer ptr = Native.getWindowPointer(window);
-            if (ptr == null) return;
+            if (ptr == null) return false;
             HWND hwnd = new HWND(ptr);
 
             // 1. Sync Windows 10/11 immersive dark/light titlebar
@@ -77,10 +105,10 @@ public final class WindowsDwmBackdrop {
                 DwmApi.INSTANCE.DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, darkRef.getPointer(), 4);
             } catch (Throwable ignored) {}
 
-            // 2. Apply Windows 11 DWM backdrop hint (Acrylic / Mica / None)
+            // 2. Apply Windows 11 DWM backdrop hint (only when non-layered; avoids D3D surface conflicts)
             try {
                 int backdropType;
-                if (glassStyle == ThemeManager.GlassStyle.FROSTED || glassStyle == ThemeManager.GlassStyle.TRANSPARENT_FROSTED) {
+                if (glassStyle == ThemeManager.GlassStyle.FROSTED) {
                     backdropType = DWMSBT_TRANSIENTWINDOW;
                 } else if (glassStyle == ThemeManager.GlassStyle.LIQUID) {
                     backdropType = DWMSBT_MAINWINDOW;
@@ -94,20 +122,40 @@ public final class WindowsDwmBackdrop {
             // 3. Apply or cleanly remove native Windows WS_EX_LAYERED see-through window opacity
             try {
                 int exStyle = User32.INSTANCE.GetWindowLong(hwnd, WinUser.GWL_EXSTYLE);
-                boolean wantTranslucent = (glassStyle == ThemeManager.GlassStyle.TRANSPARENT_FROSTED && clampedOpacity < 0.995f);
+                boolean currentlyLayered = (exStyle & WinUser.WS_EX_LAYERED) != 0;
                 if (wantTranslucent) {
-                    if ((exStyle & WinUser.WS_EX_LAYERED) == 0) {
+                    if (!currentlyLayered) {
                         User32.INSTANCE.SetWindowLong(hwnd, WinUser.GWL_EXSTYLE, exStyle | WinUser.WS_EX_LAYERED);
+                        nativeStyleFlipped = true;
                     }
-                    int alphaInt = Math.max(165, Math.min(255, Math.round(clampedOpacity * 255f)));
                     User32.INSTANCE.SetLayeredWindowAttributes(hwnd, 0, (byte) alphaInt, WinUser.LWA_ALPHA);
-                } else if ((exStyle & WinUser.WS_EX_LAYERED) != 0) {
+                } else if (currentlyLayered) {
                     User32.INSTANCE.SetLayeredWindowAttributes(hwnd, 0, (byte) 255, WinUser.LWA_ALPHA);
                     User32.INSTANCE.SetWindowLong(hwnd, WinUser.GWL_EXSTYLE, exStyle & ~WinUser.WS_EX_LAYERED);
+                    nativeStyleFlipped = true;
                 }
             } catch (Throwable ignored) {}
+
+            // 4. Force Windows to flush non-client frame and client D3D surface when native style/backdrop changes
+            try {
+                if (nativeStyleFlipped) {
+                    User32.INSTANCE.SetWindowPos(
+                            hwnd, null, 0, 0, 0, 0,
+                            WinUser.SWP_NOMOVE | WinUser.SWP_NOSIZE | WinUser.SWP_NOZORDER
+                                    | WinUser.SWP_NOACTIVATE | WinUser.SWP_FRAMECHANGED
+                    );
+                }
+                User32.INSTANCE.RedrawWindow(
+                        hwnd, null, null,
+                        new WinDef.DWORD(RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_FRAME)
+                );
+            } catch (Throwable ignored) {}
+
+            LAST_APPLIED_STATE.put(window, stateKey);
+            return true;
         } catch (Throwable ignored) {
             // Silently ignore on restricted or non-DWM environments
+            return false;
         }
     }
 }

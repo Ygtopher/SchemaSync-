@@ -1,10 +1,27 @@
 # SchemaSync Changelog & Version History
 
-**Current Version:** 2.4.22  
+**Current Version:** 2.4.23  
 **Author:** NSENGIYUMVA Christophe  
 *Copyright © 2026 NSENGIYUMVA Christophe. All rights reserved.*
 
 ---
+
+## [v2.4.23] - 2026-12-03
+### Instant Theme Switching, Zero-Lag Font Caching & Windows Layered Redraw Fix
+
+#### ⚡ Instant Theme Switching (`ThemeManager`, `DashboardPanel`)
+- **Removed duplicate UI tree rebuild:** `FlatLaf.updateUI()` already updates all Swing windows once, eliminating the redundant second `SwingUtilities.updateComponentTreeUI(window)` pass across the entire application.
+- **Zero-lag composite font caching:** Replaced the ~1,400-key `UIManager.getDefaults()` scan in `applyFontScaling()` with a cached `COMPOSITE_FONT_CACHE` applied directly to `PRIMARY_FONT_KEYS`, preserving OS emoji/symbol fallbacks without repeated font table lookups.
+- **No disk I/O during theme switches:** `DashboardPanel.applyThemeColors()` now updates insights, storage meters, and recent query timeline rows in-place via `refreshDynamicThemeTree(...)` instead of re-reading `QueryHistory.load()` from disk and rebuilding panels.
+- **Deferred popup-menu switching:** `Theme ▾` menu item actions now run via `SwingUtilities.invokeLater(...)` so the popup closes immediately before applying the new theme.
+
+#### 🖼️ Asynchronous Wallpaper Blur & Windows Redraw Fix (`FrostedBackdropManager`, `WindowsDwmBackdrop`, `GlassSurfacePainter`)
+- **Non-blocking EDT painting:** `FrostedBackdropManager` now loads and Gaussian-blurs wallpapers on a dedicated background daemon thread (`SchemaSync-FrostedBackdropLoader`) using a fast `384×216` blur buffer, while `GlassSurfacePainter` uses non-blocking `getSharpBackdropIfReady(...)` / `getBlurredBackdropIfReady(...)` getters.
+- **Eliminated half-painted blank screens on Windows:** `WindowsDwmBackdrop` now caches per-window native state (`LAST_APPLIED_STATE`) and issues `SetWindowPos(..., SWP_FRAMECHANGED)` + `RedrawWindow(..., RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_FRAME)` whenever `WS_EX_LAYERED` or DWM attributes change, paired with `RepaintManager.markCompletelyDirty(...)` in `ThemeManager.repaintAllVisibleWindows()`.
+
+---
+
+
 
 ## [v2.4.22] - 2026-12-03
 ### Transparent Frosted Glass Themes (Dark & Light), Remembered Themes & Light-Theme Fixes

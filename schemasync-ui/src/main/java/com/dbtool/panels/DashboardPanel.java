@@ -280,18 +280,15 @@ public class DashboardPanel extends JPanel {
         if (splineChartPanel != null) {
             splineChartPanel.applyThemeColors();
         }
+        // Update dynamic containers IN-PLACE without disk I/O (QueryHistory.load) or rebuilding panels
         if (insightsContainer != null) {
-            if (lastMissingPks >= 0) {
-                updateActionableInsights(lastMissingPks);
-            } else {
-                populateDefaultInsights();
-            }
+            refreshDynamicThemeTree(insightsContainer, textCol, mutedCol, borderCol);
         }
         if (storageBarsContainer != null) {
-            populateDefaultStorageBars();
+            refreshDynamicThemeTree(storageBarsContainer, textCol, mutedCol, borderCol);
         }
         if (queryTimelineContainer != null) {
-            populateRecentQueries();
+            refreshDynamicThemeTree(queryTimelineContainer, textCol, mutedCol, borderCol);
         }
         if (mainScrollPane != null) {
             mainScrollPane.setOpaque(false);
@@ -302,6 +299,30 @@ public class DashboardPanel extends JPanel {
 
         revalidate();
         repaint();
+    }
+
+    private void refreshDynamicThemeTree(Container container, Color textCol, Color mutedCol, Color borderCol) {
+        boolean dark = ThemeManager.isDarkMode();
+        for (Component comp : container.getComponents()) {
+            if (comp instanceof JLabel lbl) {
+                Object role = lbl.getClientProperty("themeRole");
+                if ("primary".equals(role)) {
+                    lbl.setForeground(textCol);
+                } else if ("muted".equals(role)) {
+                    lbl.setForeground(mutedCol);
+                }
+            } else if (comp instanceof JProgressBar bar) {
+                bar.setBackground(dark ? new Color(36, 42, 58) : new Color(225, 230, 240));
+            } else if (comp instanceof JPanel p && Boolean.TRUE.equals(p.getClientProperty("themeBorderRow"))) {
+                p.setBorder(BorderFactory.createCompoundBorder(
+                        BorderFactory.createLineBorder(borderCol, 1),
+                        new EmptyBorder(6, 10, 6, 10)
+                ));
+            }
+            if (comp instanceof Container child) {
+                refreshDynamicThemeTree(child, textCol, mutedCol, borderCol);
+            }
+        }
     }
 
     // ==========================================
@@ -515,10 +536,12 @@ public class DashboardPanel extends JPanel {
         JLabel headLbl = new JLabel(heading);
         headLbl.setFont(ThemeManager.getUiFont(Font.BOLD, 11));
         headLbl.setForeground(ThemeManager.getTextColor());
+        headLbl.putClientProperty("themeRole", "primary");
 
         JLabel descLbl = new JLabel("<html>" + desc + "</html>");
         descLbl.setFont(ThemeManager.getUiFont(Font.PLAIN, 11));
         descLbl.setForeground(ThemeManager.getMutedTextColor());
+        descLbl.putClientProperty("themeRole", "muted");
 
         textBlock.add(headLbl);
         textBlock.add(Box.createVerticalStrut(2));
@@ -615,6 +638,7 @@ public class DashboardPanel extends JPanel {
             JLabel empty = new JLabel("No table storage data available. Connect to a database or click Refresh.");
             empty.setFont(ThemeManager.getUiFont(Font.PLAIN, 11));
             empty.setForeground(ThemeManager.getMutedTextColor());
+            empty.putClientProperty("themeRole", "muted");
             storageBarsContainer.add(empty);
         } else {
             for (TableStorageInfo info : currentTopTables) {
@@ -646,6 +670,7 @@ public class DashboardPanel extends JPanel {
         JLabel nameLbl = new JLabel(info.tableName);
         nameLbl.setFont(ThemeManager.getUiFont(Font.BOLD, 11));
         nameLbl.setForeground(ThemeManager.getTextColor());
+        nameLbl.putClientProperty("themeRole", "primary");
         line.add(nameLbl, BorderLayout.WEST);
 
         String sizeStr = formatBytes(info.sizeBytes);
@@ -753,6 +778,7 @@ public class DashboardPanel extends JPanel {
             JLabel empty = new JLabel("No queries executed yet. Run queries in the SQL Editor to stream activity here.");
             empty.setFont(ThemeManager.getUiFont(Font.PLAIN, 11));
             empty.setForeground(ThemeManager.getMutedTextColor());
+            empty.putClientProperty("themeRole", "muted");
             queryTimelineContainer.add(empty);
         } else {
             int count = Math.min(5, history.size());
@@ -774,6 +800,7 @@ public class DashboardPanel extends JPanel {
     private JPanel createQueryItemRow(String sql, long durationMs, long timestamp) {
         JPanel row = new JPanel(new BorderLayout(10, 0));
         row.setOpaque(false);
+        row.putClientProperty("themeBorderRow", Boolean.TRUE);
         row.setBorder(BorderFactory.createCompoundBorder(
                 BorderFactory.createLineBorder(ThemeManager.getBorderColor(), 1),
                 new EmptyBorder(6, 10, 6, 10)
@@ -794,6 +821,7 @@ public class DashboardPanel extends JPanel {
         JLabel sqlLbl = new JLabel(sqlPreview);
         sqlLbl.setFont(ThemeManager.getMonospaceFont(Font.PLAIN, 11));
         sqlLbl.setForeground(ThemeManager.getTextColor());
+        sqlLbl.putClientProperty("themeRole", "primary");
         left.add(sqlLbl);
         row.add(left, BorderLayout.CENTER);
 
@@ -814,6 +842,7 @@ public class DashboardPanel extends JPanel {
         JLabel timeLbl = new JLabel(sdf.format(new Date(timestamp)));
         timeLbl.setFont(ThemeManager.getUiFont(Font.PLAIN, 10));
         timeLbl.setForeground(ThemeManager.getMutedTextColor());
+        timeLbl.putClientProperty("themeRole", "muted");
         right.add(timeLbl);
 
         row.add(right, BorderLayout.EAST);

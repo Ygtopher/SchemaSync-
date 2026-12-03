@@ -72,7 +72,7 @@ public final class GlassSurfacePainter {
             return;
         }
         boolean dark = ThemeManager.isDarkMode();
-        BufferedImage sharp = FrostedBackdropManager.getSharpBackdrop(dark);
+        BufferedImage sharp = FrostedBackdropManager.getSharpBackdropIfReady(dark);
         if (sharp != null) {
             drawAlignedBackdropSlice(g2, comp, new Rectangle(0, 0, w, h), sharp);
             // Gentle atmospheric scrim so floating frosted cards pop cleanly
@@ -147,8 +147,10 @@ public final class GlassSurfacePainter {
         g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
 
         if (style == ThemeManager.GlassStyle.TRANSPARENT_FROSTED) {
-            if (ThemeManager.isWallpaperBackdropEnabled()) {
-                drawAlignedBackdropSlice(g2, comp, new Rectangle(0, 0, w, h), FrostedBackdropManager.getBlurredBackdrop(dark));
+            BufferedImage blurred = ThemeManager.isWallpaperBackdropEnabled()
+                    ? FrostedBackdropManager.getBlurredBackdropIfReady(dark) : null;
+            if (blurred != null) {
+                drawAlignedBackdropSlice(g2, comp, new Rectangle(0, 0, w, h), blurred);
                 g2.setColor(dark ? new Color(16, 24, 38, 168) : new Color(242, 248, 255, 192));
                 g2.fillRect(0, 0, w, h);
             } else {
@@ -327,8 +329,10 @@ public final class GlassSurfacePainter {
         RoundRectangle2D.Double shape = new RoundRectangle2D.Double(x, y, w, h, arc, arc);
 
         if (style == ThemeManager.GlassStyle.TRANSPARENT_FROSTED) {
-            if (ThemeManager.isWallpaperBackdropEnabled()) {
-                drawAlignedBackdropSlice(g2, comp, shape, FrostedBackdropManager.getBlurredBackdrop(dark));
+            BufferedImage blurred = ThemeManager.isWallpaperBackdropEnabled()
+                    ? FrostedBackdropManager.getBlurredBackdropIfReady(dark) : null;
+            if (blurred != null) {
+                drawAlignedBackdropSlice(g2, comp, shape, blurred);
                 g2.setPaint(new GradientPaint(
                         (float) x, (float) y,
                         dark ? new Color(20, 30, 46, 188) : new Color(255, 255, 255, 218),
@@ -413,8 +417,10 @@ public final class GlassSurfacePainter {
         boolean dark = ThemeManager.isDarkMode();
 
         if (style == ThemeManager.GlassStyle.TRANSPARENT_FROSTED) {
-            if (ThemeManager.isWallpaperBackdropEnabled()) {
-                drawAlignedBackdropSlice(g2, comp, new Rectangle(0, 0, w, h), FrostedBackdropManager.getBlurredBackdrop(dark));
+            BufferedImage blurred = ThemeManager.isWallpaperBackdropEnabled()
+                    ? FrostedBackdropManager.getBlurredBackdropIfReady(dark) : null;
+            if (blurred != null) {
+                drawAlignedBackdropSlice(g2, comp, new Rectangle(0, 0, w, h), blurred);
                 g2.setColor(dark ? new Color(14, 22, 36, 175) : new Color(240, 247, 255, 198));
                 g2.fillRect(0, 0, w, h);
             } else {

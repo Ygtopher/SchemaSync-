@@ -5,11 +5,14 @@ import com.sun.jna.platform.win32.Advapi32Util;
 import com.sun.jna.platform.win32.WinReg;
 
 import javax.imageio.ImageIO;
+import javax.swing.SwingUtilities;
 import java.awt.*;
 import java.awt.geom.Path2D;
 import java.awt.image.BufferedImage;
 import java.io.File;
 import java.util.Random;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 /**
  * High-FPS Gaussian-blurred backdrop engine for SchemaSync's Transparent Frosted Glass themes.
@@ -28,19 +31,29 @@ import java.util.Random;
  */
 public final class FrostedBackdropManager {
 
-    private static final int MAX_BACKDROP_W = 960;
-    private static final int MAX_BACKDROP_H = 540;
-    private static final int BLUR_RADIUS = 16;
+    private static final int MAX_BACKDROP_W = 768;
+    private static final int MAX_BACKDROP_H = 432;
+    private static final int MAX_BLUR_W = 384;
+    private static final int MAX_BLUR_H = 216;
+    private static final int BLUR_RADIUS = 10;
 
     private static volatile String cachedKey = null;
+    private static volatile String loadingKey = null;
     private static volatile BufferedImage cachedSharp = null;
     private static volatile BufferedImage cachedBlurred = null;
     private static volatile String activeSourceLabel = "Built-in Scenic Backdrop";
+
+    private static final ExecutorService BACKDROP_LOADER = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "SchemaSync-FrostedBackdropLoader");
+        t.setDaemon(true);
+        return t;
+    });
 
     private FrostedBackdropManager() {}
 
     public static synchronized void invalidateCache() {
         cachedKey = null;
+        loadingKey = null;
         cachedSharp = null;
         cachedBlurred = null;
     }
@@ -49,8 +62,73 @@ public final class FrostedBackdropManager {
         return activeSourceLabel;
     }
 
+    private static String computeCacheKey(boolean dark) {
+        String customPath = ThemeManager.getWallpaperPath();
+        return (dark ? "D|" : "L|") + (customPath != null ? customPath : "");
+    }
+
     /**
-     * Returns the sharp (or lightly softened) backdrop image used behind frosted cards.
+     * Loads and Gaussian-blurs the active backdrop asynchronously off the EDT,
+     * running {@code onReady} on the EDT once the cached image is ready to paint.
+     */
+    public static void preloadAsync(boolean dark, Runnable onReady) {
+        String key = computeCacheKey(dark);
+        if (key.equals(cachedKey) && cachedSharp != null && cachedBlurred != null) {
+            return;
+        }
+        synchronized (FrostedBackdropManager.class) {
+            if (key.equals(cachedKey) && cachedSharp != null && cachedBlurred != null) {
+                return;
+            }
+            if (key.equals(loadingKey)) {
+                return;
+            }
+            loadingKey = key;
+        }
+        BACKDROP_LOADER.submit(() -> {
+            try {
+                ensureLoaded(dark);
+            } finally {
+                synchronized (FrostedBackdropManager.class) {
+                    if (key.equals(loadingKey)) {
+                        loadingKey = null;
+                    }
+                }
+                if (onReady != null) {
+                    SwingUtilities.invokeLater(onReady);
+                }
+            }
+        });
+    }
+
+    /**
+     * Non-blocking EDT-safe getter for live UI painting: returns immediately if cached,
+     * otherwise triggers background loading and returns {@code null} for the current frame.
+     */
+    public static BufferedImage getSharpBackdropIfReady(boolean dark) {
+        String key = computeCacheKey(dark);
+        if (key.equals(cachedKey) && cachedSharp != null) {
+            return cachedSharp;
+        }
+        preloadAsync(dark, ThemeManager::repaintAllVisibleWindows);
+        return null;
+    }
+
+    /**
+     * Non-blocking EDT-safe getter for live UI painting: returns immediately if cached,
+     * otherwise triggers background loading and returns {@code null} for the current frame.
+     */
+    public static BufferedImage getBlurredBackdropIfReady(boolean dark) {
+        String key = computeCacheKey(dark);
+        if (key.equals(cachedKey) && cachedBlurred != null) {
+            return cachedBlurred;
+        }
+        preloadAsync(dark, ThemeManager::repaintAllVisibleWindows);
+        return null;
+    }
+
+    /**
+     * Returns the sharp (or lightly softened) backdrop image used behind frosted cards (synchronous).
      */
     public static BufferedImage getSharpBackdrop(boolean dark) {
         ensureLoaded(dark);
@@ -58,7 +136,7 @@ public final class FrostedBackdropManager {
     }
 
     /**
-     * Returns the Gaussian-blurred backdrop image used inside frosted glass cards & bars.
+     * Returns the Gaussian-blurred backdrop image used inside frosted glass cards & bars (synchronous).
      */
     public static BufferedImage getBlurredBackdrop(boolean dark) {
         ensureLoaded(dark);
@@ -136,10 +214,11 @@ public final class FrostedBackdropManager {
             source = generateScenicBackdrop(MAX_BACKDROP_W, MAX_BACKDROP_H, dark);
         }
 
-        BufferedImage scaled = scaleToMax(source, MAX_BACKDROP_W, MAX_BACKDROP_H);
-        BufferedImage blurred = applyFastGaussianBlur(scaled, BLUR_RADIUS);
+        BufferedImage scaledSharp = scaleToMax(source, MAX_BACKDROP_W, MAX_BACKDROP_H);
+        BufferedImage scaledForBlur = scaleToMax(scaledSharp, MAX_BLUR_W, MAX_BLUR_H);
+        BufferedImage blurred = applyFastGaussianBlur(scaledForBlur, BLUR_RADIUS);
 
-        cachedSharp = scaled;
+        cachedSharp = scaledSharp;
         cachedBlurred = blurred;
         cachedKey = key;
         activeSourceLabel = label;
