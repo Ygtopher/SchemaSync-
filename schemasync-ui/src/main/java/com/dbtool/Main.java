@@ -32,7 +32,7 @@ import com.dbtool.session.SessionManager;
 import com.dbtool.ui.components.SessionTabBar;
 
 public class Main extends JFrame {
-    public static final String APP_VERSION = "2.4.23";
+    public static final String APP_VERSION = "2.4.24";
     private JTabbedPane tabbedPane;
     private com.dbtool.panels.MultiTabContainer<BrowseTab> browseTabContainer;
     private com.dbtool.panels.MultiTabContainer<VisualJoinTab> joinTabContainer;
@@ -2033,7 +2033,8 @@ public class Main extends JFrame {
             });
         }
 
-        // Sync Windows 11 DWM backdrop & immersive dark/light titlebar once native HWND exists
+        // Sync Windows layered opacity once native HWND exists, and force clean full-frame
+        // repaint when restored from minimized state so zero blank regions appear.
         addWindowListener(new java.awt.event.WindowAdapter() {
             @Override
             public void windowOpened(java.awt.event.WindowEvent e) {
@@ -2042,6 +2043,21 @@ public class Main extends JFrame {
                         com.dbtool.util.ThemeManager.getGlassStyle(),
                         com.dbtool.util.ThemeManager.isDarkMode()
                 );
+            }
+
+            @Override
+            public void windowDeiconified(java.awt.event.WindowEvent e) {
+                SwingUtilities.invokeLater(com.dbtool.util.ThemeManager::repaintAllVisibleWindows);
+            }
+
+            @Override
+            public void windowActivated(java.awt.event.WindowEvent e) {
+                SwingUtilities.invokeLater(com.dbtool.util.ThemeManager::repaintAllVisibleWindows);
+            }
+        });
+        addWindowStateListener(e -> {
+            if ((e.getOldState() & Frame.ICONIFIED) != 0 && (e.getNewState() & Frame.ICONIFIED) == 0) {
+                SwingUtilities.invokeLater(com.dbtool.util.ThemeManager::repaintAllVisibleWindows);
             }
         });
 
@@ -4812,6 +4828,14 @@ public class Main extends JFrame {
     }
 
     public static void main(String[] args) {
+        // Prevent Java2D Direct3D / DirectDraw surface loss on Windows 10/11 when switching
+        // FlatLaf themes, toggling WS_EX_LAYERED transparency, or restoring from minimized state.
+        if (System.getProperty("sun.java2d.d3d") == null) {
+            System.setProperty("sun.java2d.d3d", "false");
+        }
+        if (System.getProperty("sun.java2d.noddraw") == null) {
+            System.setProperty("sun.java2d.noddraw", "true");
+        }
         setLinuxAppId();
         setWindowsAppUserModelID();
         JFrame.setDefaultLookAndFeelDecorated(true);

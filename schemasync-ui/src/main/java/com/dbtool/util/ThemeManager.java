@@ -794,9 +794,11 @@ public class ThemeManager {
             if (!window.isDisplayable() || !window.isVisible()) continue;
             if (window instanceof RootPaneContainer rpc && rpc.getRootPane() != null) {
                 JRootPane rp = rpc.getRootPane();
-                RepaintManager.currentManager(rp).markCompletelyDirty(rp);
+                RepaintManager rm = RepaintManager.currentManager(rp);
+                rm.markCompletelyDirty(rp);
                 rp.revalidate();
                 rp.repaint();
+                rm.paintDirtyRegions();
             }
             window.repaint();
         }

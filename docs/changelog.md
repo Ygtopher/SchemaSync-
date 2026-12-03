@@ -1,10 +1,22 @@
 # SchemaSync Changelog & Version History
 
-**Current Version:** 2.4.23  
+**Current Version:** 2.4.24  
 **Author:** NSENGIYUMVA Christophe  
 *Copyright © 2026 NSENGIYUMVA Christophe. All rights reserved.*
 
 ---
+
+## [v2.4.24] - 2026-12-03
+### Windows D3D/DirectDraw Blank-Screen & Minimize/Restore Repaint Fix
+
+#### 🪟 Eliminated Blank/Half-Painted Screen on Theme Switch & Minimize/Restore (`Main`, `WindowsDwmBackdrop`, `ThemeManager`)
+- **Resolved Java2D Direct3D / DirectDraw swapchain loss on Windows:** Set `sun.java2d.d3d=false` and `sun.java2d.noddraw=true` at startup in `Main.main(...)` so Windows never drops Swing's offscreen backbuffer during live Look-and-Feel switches, `WS_EX_LAYERED` transparency toggles, or minimize/restore transitions.
+- **Removed conflicting `dwmapi.dll` calls (`WindowsDwmBackdrop`):** Removed `DWMWA_SYSTEMBACKDROP_TYPE`, `DWMWA_USE_IMMERSIVE_DARK_MODE`, and Win32 `RedrawWindow(..., RDW_ERASE)` calls that conflicted with FlatLaf's `FlatNativeWindowBorder` `WndProc` on decorated `JFrame`s.
+- **Instant Minimize/Restore & Theme Repaint Flushing (`Main`, `ThemeManager`):** Added `windowDeiconified`, `windowActivated`, and `WindowStateListener` hooks in `Main` paired with `ThemeManager.repaintAllVisibleWindows()` (`RepaintManager.markCompletelyDirty(...)` + `paintDirtyRegions()`) so the entire UI (sidebar, tabs, Dashboard, and tables) repaints instantaneously in one pass.
+
+---
+
+
 
 ## [v2.4.23] - 2026-12-03
 ### Instant Theme Switching, Zero-Lag Font Caching & Windows Layered Redraw Fix
