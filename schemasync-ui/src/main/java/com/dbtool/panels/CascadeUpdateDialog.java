@@ -40,11 +40,13 @@ public class CascadeUpdateDialog extends JDialog {
     private final Runnable onSuccessCallback;
 
     // Top configuration bar
-    private JComboBox<String> tableCombo;
-    private JComboBox<String> columnCombo;
+    private com.dbtool.ui.components.SearchableComboBox<String> tableCombo;
+    private com.dbtool.ui.components.SearchableComboBox<String> columnCombo;
     private JTextField filterField;
     private JTextField newValField;
+    private JButton addFieldBtn;
     private JButton analyzeBtn;
+    private JPanel extraFieldsBar;
 
     // Header Badges
     private JLabel totalBadge;
@@ -68,6 +70,7 @@ public class CascadeUpdateDialog extends JDialog {
     private List<Map<String, Object>> currentRows;
     private String currentColumn;
     private Object currentNewVal;
+    private final Map<String, Object> extraFieldUpdates = new LinkedHashMap<>();
 
     public CascadeUpdateDialog(Frame owner, DatabaseManager dbManager, CascadeUpdatePlan initialPlan, Runnable onSuccessCallback) {
         super(owner, "⚡ Multi-Table Cascade Update & Linked Records Studio", true);
@@ -78,8 +81,14 @@ public class CascadeUpdateDialog extends JDialog {
             this.currentTable = initialPlan.rootTable;
             this.currentRows = initialPlan.rootTargetRows;
             if (!initialPlan.fieldUpdates.isEmpty()) {
-                this.currentColumn = initialPlan.fieldUpdates.keySet().iterator().next();
-                this.currentNewVal = initialPlan.fieldUpdates.get(this.currentColumn);
+                Iterator<Map.Entry<String, Object>> it = initialPlan.fieldUpdates.entrySet().iterator();
+                Map.Entry<String, Object> first = it.next();
+                this.currentColumn = first.getKey();
+                this.currentNewVal = first.getValue();
+                while (it.hasNext()) {
+                    Map.Entry<String, Object> extra = it.next();
+                    this.extraFieldUpdates.put(extra.getKey(), extra.getValue());
+                }
             }
         }
         initDialog();
@@ -88,21 +97,50 @@ public class CascadeUpdateDialog extends JDialog {
     public CascadeUpdateDialog(Frame owner, DatabaseManager dbManager, String table,
                                List<Map<String, Object>> rows, String column, Object newVal,
                                Runnable onSuccessCallback) {
+        this(owner, dbManager, table, rows,
+                column != null ? buildSingleFieldMap(column, newVal) : Collections.emptyMap(),
+                onSuccessCallback);
+    }
+
+    public CascadeUpdateDialog(Frame owner, DatabaseManager dbManager, String table,
+                               List<Map<String, Object>> rows, Map<String, Object> fieldUpdates,
+                               Runnable onSuccessCallback) {
         super(owner, "⚡ Multi-Table Cascade Update & Linked Records Studio", true);
         this.dbManager = dbManager;
         this.currentTable = table;
         this.currentRows = rows != null ? rows : new ArrayList<>();
-        this.currentColumn = column;
-        this.currentNewVal = newVal;
         this.onSuccessCallback = onSuccessCallback;
 
-        if (table != null && !this.currentRows.isEmpty() && column != null) {
-            Map<String, Object> fieldUpdates = new LinkedHashMap<>();
-            fieldUpdates.put(column, newVal);
-            this.plan = dbManager.buildCascadeUpdatePlan(table, this.currentRows, fieldUpdates);
+        Map<String, Object> sanitized = new LinkedHashMap<>();
+        if (fieldUpdates != null) {
+            for (Map.Entry<String, Object> e : fieldUpdates.entrySet()) {
+                if (e.getKey() != null && !e.getKey().trim().isEmpty()) {
+                    sanitized.put(e.getKey().trim(), e.getValue());
+                }
+            }
+        }
+        if (!sanitized.isEmpty()) {
+            Iterator<Map.Entry<String, Object>> it = sanitized.entrySet().iterator();
+            Map.Entry<String, Object> first = it.next();
+            this.currentColumn = first.getKey();
+            this.currentNewVal = first.getValue();
+            while (it.hasNext()) {
+                Map.Entry<String, Object> extra = it.next();
+                this.extraFieldUpdates.put(extra.getKey(), extra.getValue());
+            }
+        }
+
+        if (table != null && !this.currentRows.isEmpty() && !sanitized.isEmpty()) {
+            this.plan = dbManager.buildCascadeUpdatePlan(table, this.currentRows, sanitized);
         }
 
         initDialog();
+    }
+
+    private static Map<String, Object> buildSingleFieldMap(String column, Object newVal) {
+        Map<String, Object> map = new LinkedHashMap<>();
+        map.put(column, newVal);
+        return map;
     }
 
     private void initDialog() {
@@ -174,13 +212,22 @@ public class CascadeUpdateDialog extends JDialog {
 
         controlBar.add(new JLabel("Root Table:"));
         List<String> allTables = dbManager != null ? dbManager.getTableNames() : new ArrayList<>();
-        tableCombo = new JComboBox<>(allTables.toArray(new String[0]));
+        tableCombo = new com.dbtool.ui.components.SearchableComboBox<>(allTables);
+        tableCombo.setPreferredSize(new Dimension(170, 28));
         if (currentTable != null) tableCombo.setSelectedItem(currentTable);
-        tableCombo.addActionListener(e -> updateColumnsForSelectedTable());
+        tableCombo.addActionListener(e -> {
+            if (!tableCombo.isAdjusting) {
+                extraFieldUpdates.clear();
+                refreshExtraFieldsBar();
+                updateColumnsForSelectedTable();
+            }
+        });
         controlBar.add(tableCombo);
 
         controlBar.add(new JLabel("Field to Update:"));
-        columnCombo = new JComboBox<>();
+        columnCombo = new com.dbtool.ui.components.SearchableComboBox<>();
+        columnCombo.setPreferredSize(new Dimension(180, 28));
+        columnCombo.setToolTipText("Type to search columns or select from dropdown");
         updateColumnsForSelectedTable();
         if (currentColumn != null) columnCombo.setSelectedItem(currentColumn);
         controlBar.add(columnCombo);
@@ -199,6 +246,12 @@ public class CascadeUpdateDialog extends JDialog {
         newValField.addActionListener(e -> executeAnalysisAndBuildPlan());
         controlBar.add(newValField);
 
+        addFieldBtn = new JButton("+ Add Column");
+        addFieldBtn.setToolTipText("Add another column to update in the same cascade transaction");
+        addFieldBtn.setFocusPainted(false);
+        addFieldBtn.addActionListener(e -> promptAndAddExtraColumn());
+        controlBar.add(addFieldBtn);
+
         analyzeBtn = new JButton("⚡ Analyze & Trace Linked Records");
         analyzeBtn.setFont(ThemeManager.getUiFont(Font.BOLD, 12));
         analyzeBtn.setBackground(new Color(59, 130, 246));
@@ -206,9 +259,20 @@ public class CascadeUpdateDialog extends JDialog {
         analyzeBtn.addActionListener(e -> executeAnalysisAndBuildPlan());
         controlBar.add(analyzeBtn);
 
+        extraFieldsBar = new JPanel(new com.dbtool.ui.components.WrapLayout(FlowLayout.LEFT, 8, 4));
+        extraFieldsBar.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createMatteBorder(0, 0, 1, 0, ThemeManager.isDarkMode() ? new Color(51, 65, 85) : new Color(226, 232, 240)),
+                new EmptyBorder(2, 12, 4, 12)
+        ));
+        refreshExtraFieldsBar();
+
+        JPanel controlsStack = new JPanel(new BorderLayout());
+        controlsStack.add(controlBar, BorderLayout.NORTH);
+        controlsStack.add(extraFieldsBar, BorderLayout.SOUTH);
+
         JPanel northContainer = new JPanel(new BorderLayout());
         northContainer.add(headerPanel, BorderLayout.NORTH);
-        northContainer.add(controlBar, BorderLayout.SOUTH);
+        northContainer.add(controlsStack, BorderLayout.SOUTH);
         add(northContainer, BorderLayout.NORTH);
 
         // --- 3. Main Center Tabs ---
@@ -258,14 +322,129 @@ public class CascadeUpdateDialog extends JDialog {
     }
 
     private void updateColumnsForSelectedTable() {
-        String tbl = (String) tableCombo.getSelectedItem();
-        columnCombo.removeAllItems();
-        if (tbl != null && dbManager != null) {
+        String tbl = tableCombo.getSelectedText();
+        if (tbl != null && !tbl.isEmpty() && dbManager != null) {
             List<String> cols = dbManager.getColumnNames(tbl);
-            for (String col : cols) {
-                columnCombo.addItem(col);
+            columnCombo.setAllItems(cols);
+            if (!cols.isEmpty()) {
+                columnCombo.setSelectedItem(cols.get(0));
+            }
+        } else {
+            columnCombo.setAllItems(Collections.emptyList());
+        }
+    }
+
+    private void refreshExtraFieldsBar() {
+        if (extraFieldsBar == null) return;
+        extraFieldsBar.removeAll();
+        if (extraFieldUpdates.isEmpty()) {
+            extraFieldsBar.setVisible(false);
+        } else {
+            extraFieldsBar.setVisible(true);
+            JLabel lbl = new JLabel("Additional Columns:");
+            lbl.setFont(ThemeManager.getUiFont(Font.BOLD, 11));
+            lbl.setForeground(Color.GRAY);
+            extraFieldsBar.add(lbl);
+
+            for (Map.Entry<String, Object> entry : new ArrayList<>(extraFieldUpdates.entrySet())) {
+                String col = entry.getKey();
+                Object val = entry.getValue();
+                String valDisplay = (val == null || val.toString().isEmpty()) ? "<NULL>" : val.toString();
+
+                JPanel chip = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 1));
+                chip.setOpaque(true);
+                chip.setBackground(ThemeManager.isDarkMode() ? new Color(30, 58, 138) : new Color(219, 234, 254));
+                chip.setBorder(BorderFactory.createLineBorder(ThemeManager.isDarkMode() ? new Color(59, 130, 246) : new Color(147, 197, 253)));
+
+                JLabel text = new JLabel("⚡ " + col + " = " + valDisplay);
+                text.setFont(ThemeManager.getUiFont(Font.BOLD, 11));
+                text.setForeground(ThemeManager.isDarkMode() ? Color.WHITE : new Color(30, 64, 175));
+                chip.add(text);
+
+                JButton rm = new JButton("✕");
+                rm.setMargin(new Insets(0, 3, 0, 3));
+                rm.setBorderPainted(false);
+                rm.setContentAreaFilled(false);
+                rm.setFocusPainted(false);
+                rm.setForeground(ThemeManager.isDarkMode() ? new Color(248, 113, 113) : new Color(185, 28, 28));
+                rm.setToolTipText("Remove " + col + " from this cascade update");
+                rm.addActionListener(ev -> {
+                    extraFieldUpdates.remove(col);
+                    refreshExtraFieldsBar();
+                    executeAnalysisAndBuildPlan();
+                });
+                chip.add(rm);
+                extraFieldsBar.add(chip);
             }
         }
+        extraFieldsBar.revalidate();
+        extraFieldsBar.repaint();
+    }
+
+    private void promptAndAddExtraColumn() {
+        String tbl = tableCombo.getSelectedText();
+        if (tbl == null || tbl.isEmpty() || dbManager == null) {
+            JOptionPane.showMessageDialog(this, "Please select a root table first.", "Table Required", JOptionPane.WARNING_MESSAGE);
+            return;
+        }
+        List<String> allCols = dbManager.getColumnNames(tbl);
+        if (allCols.isEmpty()) return;
+
+        String primaryCol = columnCombo.getSelectedText();
+        List<String> available = new ArrayList<>();
+        for (String c : allCols) {
+            if ((primaryCol == null || !c.equalsIgnoreCase(primaryCol)) && !extraFieldUpdates.containsKey(c)) {
+                available.add(c);
+            }
+        }
+        if (available.isEmpty()) {
+            JOptionPane.showMessageDialog(this, "All columns of '" + tbl + "' are already included in this cascade update.", "No Remaining Columns", JOptionPane.INFORMATION_MESSAGE);
+            return;
+        }
+
+        com.dbtool.ui.components.SearchableComboBox<String> pickCol = new com.dbtool.ui.components.SearchableComboBox<>(available);
+        pickCol.setPreferredSize(new Dimension(220, 28));
+        pickCol.setSelectedItem(available.get(0));
+
+        JTextField pickVal = new JTextField(18);
+        if (currentRows != null && !currentRows.isEmpty()) {
+            Object existing = currentRows.get(0).get(available.get(0));
+            if (existing != null) pickVal.setText(existing.toString());
+        }
+        pickCol.addActionListener(ev -> {
+            if (!pickCol.isAdjusting && currentRows != null && !currentRows.isEmpty()) {
+                String sel = pickCol.getSelectedText();
+                if (!sel.isEmpty()) {
+                    Object existing = currentRows.get(0).get(sel);
+                    pickVal.setText(existing != null ? existing.toString() : "");
+                }
+            }
+        });
+
+        JPanel panel = new JPanel(new GridLayout(2, 2, 8, 8));
+        panel.add(new JLabel("Column (type to search):"));
+        panel.add(pickCol);
+        panel.add(new JLabel("New Value:"));
+        panel.add(pickVal);
+
+        int res = JOptionPane.showConfirmDialog(this, panel, "+ Add Column to Cascade Update", JOptionPane.OK_CANCEL_OPTION, JOptionPane.PLAIN_MESSAGE);
+        if (res != JOptionPane.OK_OPTION) return;
+
+        String chosen = pickCol.getSelectedText();
+        if (chosen.isEmpty()) return;
+        for (String c : allCols) {
+            if (c.equalsIgnoreCase(chosen)) {
+                chosen = c;
+                break;
+            }
+        }
+        if (primaryCol != null && chosen.equalsIgnoreCase(primaryCol)) {
+            newValField.setText(pickVal.getText().trim());
+        } else {
+            extraFieldUpdates.put(chosen, pickVal.getText().trim());
+        }
+        refreshExtraFieldsBar();
+        executeAnalysisAndBuildPlan();
     }
 
     private JPanel createTreeTab() {
@@ -318,8 +497,7 @@ public class CascadeUpdateDialog extends JDialog {
             public Component getTableCellRendererComponent(JTable table, Object value, boolean isSelected, boolean hasFocus, int row, int column) {
                 Component c = super.getTableCellRendererComponent(table, value, isSelected, hasFocus, row, column);
                 String colName = String.valueOf(table.getValueAt(row, 0));
-                String target = (plan != null && !plan.fieldUpdates.isEmpty()) ? plan.fieldUpdates.keySet().iterator().next() : "";
-                if (colName.contains(target) || colName.contains("⚡")) {
+                if (colName.startsWith("⚡ ")) {
                     if (!isSelected) {
                         c.setBackground(ThemeManager.isDarkMode() ? new Color(6, 78, 59) : new Color(209, 250, 229));
                         c.setForeground(ThemeManager.isDarkMode() ? new Color(110, 231, 183) : new Color(4, 120, 87));
@@ -368,12 +546,26 @@ public class CascadeUpdateDialog extends JDialog {
         for (Map.Entry<String, Object> entry : node.allRowValues.entrySet()) {
             String col = entry.getKey();
             Object val = entry.getValue();
-            boolean isUpdated = (node.updateColumn != null && col.equalsIgnoreCase(node.updateColumn));
+
+            boolean isUpdated = false;
+            Object proposedVal = null;
+            if (!node.columnUpdates.isEmpty()) {
+                for (Map.Entry<String, Object> cu : node.columnUpdates.entrySet()) {
+                    if (cu.getKey() != null && cu.getKey().equalsIgnoreCase(col)) {
+                        isUpdated = true;
+                        proposedVal = cu.getValue();
+                        break;
+                    }
+                }
+            } else if (node.updateColumn != null && col.equalsIgnoreCase(node.updateColumn)) {
+                isUpdated = true;
+                proposedVal = node.newValue;
+            }
             boolean isKey = node.keyValues.containsKey(col);
 
             String colLabel = (isUpdated ? "⚡ " : (isKey ? "🔑 " : "")) + col;
             String oldValStr = val != null ? val.toString() : "<NULL>";
-            String newValStr = isUpdated ? (node.newValue != null ? node.newValue.toString() : "<NULL>") : "-";
+            String newValStr = isUpdated ? (proposedVal != null ? proposedVal.toString() : "<NULL>") : "-";
 
             recordDetailsModel.addRow(new Object[]{colLabel, oldValStr, newValStr});
         }
@@ -452,8 +644,28 @@ public class CascadeUpdateDialog extends JDialog {
                 if (!inc) {
                     excluded.add(tbl);
                 }
-                m.targetColumn = (targetCol != null && !targetCol.equalsIgnoreCase("<Skip>")) ? targetCol.trim() : null;
-                m.newValue = newValStr;
+                m.columnUpdates.clear();
+                if (targetCol != null && !targetCol.trim().isEmpty() && !targetCol.equalsIgnoreCase("<Skip>")) {
+                    String[] colsArr = targetCol.split(",");
+                    String[] valsArr = newValStr != null ? newValStr.split(",", colsArr.length) : new String[0];
+                    for (int idx = 0; idx < colsArr.length; idx++) {
+                        String cName = colsArr[idx].trim();
+                        if (cName.isEmpty()) continue;
+                        String vStr = idx < valsArr.length ? valsArr[idx].trim() : (valsArr.length > 0 ? valsArr[valsArr.length - 1].trim() : "");
+                        m.columnUpdates.put(cName, vStr);
+                    }
+                    if (!m.columnUpdates.isEmpty()) {
+                        Map.Entry<String, Object> firstEntry = m.columnUpdates.entrySet().iterator().next();
+                        m.targetColumn = firstEntry.getKey();
+                        m.newValue = firstEntry.getValue();
+                    } else {
+                        m.targetColumn = null;
+                        m.newValue = null;
+                    }
+                } else {
+                    m.targetColumn = null;
+                    m.newValue = null;
+                }
                 columnOverrides.put(tbl, m.targetColumn);
                 valueOverrides.put(tbl, m.newValue);
             }
@@ -496,11 +708,11 @@ public class CascadeUpdateDialog extends JDialog {
     }
 
     private void executeAnalysisAndBuildPlan() {
-        String tbl = (String) tableCombo.getSelectedItem();
-        String col = (String) columnCombo.getSelectedItem();
+        String tbl = tableCombo.getSelectedText();
+        String col = columnCombo.getSelectedText();
         String newVal = newValField.getText().trim();
 
-        if (tbl == null || col == null) {
+        if (tbl == null || tbl.isEmpty() || col == null || col.isEmpty()) {
             JOptionPane.showMessageDialog(this, "Please select both a table and a field to update.", "Input Required", JOptionPane.WARNING_MESSAGE);
             return;
         }
@@ -571,6 +783,11 @@ public class CascadeUpdateDialog extends JDialog {
 
             Map<String, Object> fieldUpdates = new LinkedHashMap<>();
             fieldUpdates.put(col, newVal);
+            for (Map.Entry<String, Object> extra : extraFieldUpdates.entrySet()) {
+                if (extra.getKey() != null && !extra.getKey().equalsIgnoreCase(col)) {
+                    fieldUpdates.put(extra.getKey(), extra.getValue());
+                }
+            }
 
             this.plan = dbManager.buildCascadeUpdatePlan(tbl, targetRows, fieldUpdates);
             setCursor(Cursor.getDefaultCursor());
@@ -608,12 +825,14 @@ public class CascadeUpdateDialog extends JDialog {
         mappingTableModel.setRowCount(0);
         for (Map.Entry<String, CascadeUpdateTableMapping> entry : plan.tableMappings.entrySet()) {
             CascadeUpdateTableMapping m = entry.getValue();
+            String colSummary = formatMappingColumns(m);
+            String valSummary = formatMappingValues(m);
             mappingTableModel.addRow(new Object[]{
                     m.isIncluded,
                     m.tableName,
                     m.linkRelationship,
-                    m.targetColumn != null ? m.targetColumn : "<Skip>",
-                    m.newValue != null ? m.newValue.toString() : "",
+                    colSummary,
+                    valSummary,
                     m.affectedRowCount + " record(s)"
             });
         }
@@ -629,10 +848,28 @@ public class CascadeUpdateDialog extends JDialog {
             int count = e.getValue();
             CascadeUpdateTableMapping m = plan.tableMappings.get(tbl);
             String role = tbl.equalsIgnoreCase(plan.rootTable) ? "🎯 Root Target" : "🔗 Referencing Child Table";
-            String col = m != null && m.targetColumn != null ? m.targetColumn : "-";
-            String val = m != null && m.newValue != null ? m.newValue.toString() : "-";
+            String col = m != null ? formatMappingColumns(m) : "-";
+            String val = m != null ? formatMappingValues(m) : "-";
             summaryModel.addRow(new Object[]{tbl, role, col, val, count});
         }
+    }
+
+    private String formatMappingColumns(CascadeUpdateTableMapping m) {
+        if (m.columnUpdates != null && !m.columnUpdates.isEmpty()) {
+            return String.join(", ", m.columnUpdates.keySet());
+        }
+        return m.targetColumn != null ? m.targetColumn : "<Skip>";
+    }
+
+    private String formatMappingValues(CascadeUpdateTableMapping m) {
+        if (m.columnUpdates != null && !m.columnUpdates.isEmpty()) {
+            List<String> vals = new ArrayList<>();
+            for (Object v : m.columnUpdates.values()) {
+                vals.add(v != null ? v.toString() : "<NULL>");
+            }
+            return String.join(", ", vals);
+        }
+        return m.newValue != null ? m.newValue.toString() : "";
     }
 
     private DefaultMutableTreeNode buildTreeNode(CascadeUpdateRowNode node) {

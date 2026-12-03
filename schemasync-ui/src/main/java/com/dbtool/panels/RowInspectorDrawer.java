@@ -371,23 +371,24 @@ public class RowInspectorDrawer extends JPanel {
     private void openCascadeUpdateFromDrawer() {
         if (currentTableName == null || dbManager == null || dbManager.connection == null) return;
         Map<String, Object> rowVals = new LinkedHashMap<>();
-        String modifiedCol = null;
-        Object modifiedVal = null;
+        Map<String, Object> modifiedUpdates = new LinkedHashMap<>();
 
         for (FieldRow fr : fieldRows) {
             Object newVal = fr.nullCheck.isSelected() ? null : fr.valueField.getText();
             rowVals.put(fr.colName, newVal);
             String oldValStr = fr.originalValue != null ? fr.originalValue.toString() : "";
-            String newValStr = fr.valueField.getText().trim();
-            if (!newValStr.equals(oldValStr)) {
-                modifiedCol = fr.colName;
-                modifiedVal = newVal;
+            String newValStr = fr.nullCheck.isSelected() ? "" : fr.valueField.getText().trim();
+            boolean changed = fr.nullCheck.isSelected()
+                    ? (fr.originalValue != null)
+                    : !newValStr.equals(oldValStr);
+            if (changed) {
+                modifiedUpdates.put(fr.colName, newVal);
             }
         }
 
-        if (modifiedCol == null && !fieldRows.isEmpty()) {
-            modifiedCol = fieldRows.get(0).colName;
-            modifiedVal = rowVals.get(modifiedCol);
+        if (modifiedUpdates.isEmpty() && !fieldRows.isEmpty()) {
+            String firstCol = fieldRows.get(0).colName;
+            modifiedUpdates.put(firstCol, rowVals.get(firstCol));
         }
 
         Window win = SwingUtilities.getWindowAncestor(this);
@@ -397,8 +398,7 @@ public class RowInspectorDrawer extends JPanel {
                 dbManager,
                 currentTableName,
                 Collections.singletonList(rowVals),
-                modifiedCol,
-                modifiedVal,
+                modifiedUpdates,
                 onRowUpdated
         ).setVisible(true);
     }

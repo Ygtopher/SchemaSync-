@@ -1659,6 +1659,8 @@ public class DatabaseManager {
         public String updateColumn;
         public Object oldValue;
         public Object newValue;
+        public Map<String, Object> columnUpdates = new LinkedHashMap<>();
+        public Map<String, Object> oldValues = new LinkedHashMap<>();
         public boolean isIncluded = true;
         public List<CascadeUpdateRowNode> children = new ArrayList<>();
         public int depth = 0;
@@ -1677,7 +1679,19 @@ public class DatabaseManager {
                 sb.append("Row");
             }
             sb.append(")");
-            if (updateColumn != null) {
+            if (!columnUpdates.isEmpty()) {
+                sb.append(" ➔ ");
+                boolean firstCol = true;
+                for (Map.Entry<String, Object> e : columnUpdates.entrySet()) {
+                    if (!firstCol) sb.append(", ");
+                    firstCol = false;
+                    Object oldV = oldValues.containsKey(e.getKey()) ? oldValues.get(e.getKey()) : oldValue;
+                    Object newV = e.getValue();
+                    sb.append(e.getKey()).append(": '")
+                      .append(oldV != null ? oldV : "<NULL>").append("' ➔ '")
+                      .append(newV != null ? newV : "<NULL>").append("'");
+                }
+            } else if (updateColumn != null) {
                 sb.append(" ➔ ").append(updateColumn).append(": '")
                   .append(oldValue != null ? oldValue : "<NULL>").append("' ➔ '")
                   .append(newValue != null ? newValue : "<NULL>").append("'");
@@ -1693,6 +1707,7 @@ public class DatabaseManager {
         public String linkRelationship;
         public String targetColumn;
         public Object newValue;
+        public Map<String, Object> columnUpdates = new LinkedHashMap<>();
         public int affectedRowCount = 0;
         public boolean isIncluded = true;
         public List<String> availableColumns = new ArrayList<>();
@@ -1703,6 +1718,9 @@ public class DatabaseManager {
             this.linkRelationship = linkRelationship;
             this.targetColumn = targetColumn;
             this.newValue = newValue;
+            if (targetColumn != null && !targetColumn.trim().isEmpty()) {
+                this.columnUpdates.put(targetColumn, newValue);
+            }
             this.availableColumns = availableColumns != null ? availableColumns : new ArrayList<>();
         }
     }
@@ -2100,7 +2118,7 @@ public class DatabaseManager {
             if (plan.isKeyCascade) break;
         }
 
-        // Initialize root mapping
+        // Initialize root mapping (supports single or multiple column updates)
         String rootUpdateCol = fieldUpdates.keySet().iterator().next();
         Object rootNewVal = fieldUpdates.get(rootUpdateCol);
         List<String> rootCols = getColumnNames(rootTable);
@@ -2111,6 +2129,8 @@ public class DatabaseManager {
                 rootNewVal,
                 rootCols
         );
+        rootMapping.columnUpdates.clear();
+        rootMapping.columnUpdates.putAll(fieldUpdates);
         rootMapping.affectedRowCount = targetRows.size();
         plan.tableMappings.put(rootTable, rootMapping);
 
@@ -2123,8 +2143,12 @@ public class DatabaseManager {
             rootNode.depth = 0;
             rootNode.relationReason = "🎯 Target root record";
             rootNode.updateColumn = rootUpdateCol;
-            rootNode.oldValue = targetRow.get(rootUpdateCol);
+            rootNode.oldValue = findRowValueIgnoreCase(targetRow, rootUpdateCol);
             rootNode.newValue = rootNewVal;
+            for (Map.Entry<String, Object> fu : fieldUpdates.entrySet()) {
+                rootNode.columnUpdates.put(fu.getKey(), fu.getValue());
+                rootNode.oldValues.put(fu.getKey(), findRowValueIgnoreCase(targetRow, fu.getKey()));
+            }
 
             if (!rootPks.isEmpty()) {
                 for (String pk : rootPks) {
@@ -2213,15 +2237,19 @@ public class DatabaseManager {
                     List<String> childPks = getPrimaryKeys(childTable);
                     List<String> childColNames = getColumnNames(childTable);
 
-                    // Determine target column and new value for this child table
-                    String targetCol = resolveChildUpdateColumn(childTable, childColNames, efk, plan, tableColumnOverrides);
-                    Object childNewVal = resolveChildNewValue(childTable, targetCol, plan, tableValueOverrides);
+                    // Determine target columns and new values for this child table (supports multi-column cascade)
+                    Map<String, Object> resolvedChildUpdates = resolveChildColumnUpdates(
+                            childTable, childColNames, efk, plan, tableColumnOverrides, tableValueOverrides);
+                    String targetCol = resolvedChildUpdates.isEmpty() ? null : resolvedChildUpdates.keySet().iterator().next();
+                    Object childNewVal = targetCol != null ? resolvedChildUpdates.get(targetCol) : null;
 
                     // Ensure table mapping exists
                     CascadeUpdateTableMapping mapping = plan.tableMappings.computeIfAbsent(childTable, tbl -> {
                         String rel = "🔗 " + childTable + "(" + String.join(", ", efk.childColumns) + ") ➔ "
                                 + parentNode.tableName + "(" + String.join(", ", efk.parentColumns) + ")";
                         CascadeUpdateTableMapping m = new CascadeUpdateTableMapping(tbl, rel, targetCol, childNewVal, childColNames);
+                        m.columnUpdates.clear();
+                        m.columnUpdates.putAll(resolvedChildUpdates);
                         if (isExcluded) {
                             m.isIncluded = false;
                         }
@@ -2257,10 +2285,14 @@ public class DatabaseManager {
                             childNode.keyValues.putAll(childNode.allRowValues);
                         }
 
-                        // Set update parameters for this node
-                        if (targetCol != null && !targetCol.trim().isEmpty() && childNode.allRowValues.containsKey(targetCol)) {
+                        // Set update parameters for this node (single & multi-column)
+                        if (!resolvedChildUpdates.isEmpty()) {
+                            for (Map.Entry<String, Object> cu : resolvedChildUpdates.entrySet()) {
+                                childNode.columnUpdates.put(cu.getKey(), cu.getValue());
+                                childNode.oldValues.put(cu.getKey(), findRowValueIgnoreCase(childNode.allRowValues, cu.getKey()));
+                            }
                             childNode.updateColumn = targetCol;
-                            childNode.oldValue = childNode.allRowValues.get(targetCol);
+                            childNode.oldValue = findRowValueIgnoreCase(childNode.allRowValues, targetCol);
                             childNode.newValue = childNewVal;
                         }
 
@@ -2311,12 +2343,16 @@ public class DatabaseManager {
                     List<String> parentPks = getPrimaryKeys(parentTable);
                     List<String> parentCols = getColumnNames(parentTable);
 
-                    String targetCol = resolveChildUpdateColumn(parentTable, parentCols, null, plan, tableColumnOverrides);
-                    Object parentNewVal = resolveChildNewValue(parentTable, targetCol, plan, tableValueOverrides);
+                    Map<String, Object> resolvedParentUpdates = resolveChildColumnUpdates(
+                            parentTable, parentCols, null, plan, tableColumnOverrides, tableValueOverrides);
+                    String targetCol = resolvedParentUpdates.isEmpty() ? null : resolvedParentUpdates.keySet().iterator().next();
+                    Object parentNewVal = targetCol != null ? resolvedParentUpdates.get(targetCol) : null;
 
                     CascadeUpdateTableMapping mapping = plan.tableMappings.computeIfAbsent(parentTable, tbl -> {
                         String rel = "⬆ Parent table referenced by " + rootNode.tableName + "." + childCol + " ➔ " + parentTable + "." + parentPkCol;
                         CascadeUpdateTableMapping m = new CascadeUpdateTableMapping(tbl, rel, targetCol, parentNewVal, parentCols);
+                        m.columnUpdates.clear();
+                        m.columnUpdates.putAll(resolvedParentUpdates);
                         if (isExcluded) {
                             m.isIncluded = false;
                         }
@@ -2349,9 +2385,13 @@ public class DatabaseManager {
                             parentNode.keyValues.putAll(parentNode.allRowValues);
                         }
 
-                        if (targetCol != null && !targetCol.trim().isEmpty() && parentNode.allRowValues.containsKey(targetCol)) {
+                        if (!resolvedParentUpdates.isEmpty()) {
+                            for (Map.Entry<String, Object> cu : resolvedParentUpdates.entrySet()) {
+                                parentNode.columnUpdates.put(cu.getKey(), cu.getValue());
+                                parentNode.oldValues.put(cu.getKey(), findRowValueIgnoreCase(parentNode.allRowValues, cu.getKey()));
+                            }
                             parentNode.updateColumn = targetCol;
-                            parentNode.oldValue = parentNode.allRowValues.get(targetCol);
+                            parentNode.oldValue = findRowValueIgnoreCase(parentNode.allRowValues, targetCol);
                             parentNode.newValue = parentNewVal;
                         }
 
@@ -2365,6 +2405,68 @@ public class DatabaseManager {
                 }
             } catch (Exception ignored) {}
         }
+    }
+
+    private Map<String, Object> resolveChildColumnUpdates(String tableName,
+                                                          List<String> tableCols,
+                                                          ExportedForeignKey efk,
+                                                          CascadeUpdatePlan plan,
+                                                          Map<String, String> tableColumnOverrides,
+                                                          Map<String, Object> tableValueOverrides) {
+        Map<String, Object> resolved = new LinkedHashMap<>();
+        if (tableColumnOverrides != null && tableColumnOverrides.containsKey(tableName)) {
+            String override = tableColumnOverrides.get(tableName);
+            if ("__SKIP__".equalsIgnoreCase(override) || override == null || override.trim().isEmpty()) {
+                return resolved;
+            }
+            Object val = resolveChildNewValue(tableName, override, plan, tableValueOverrides);
+            resolved.put(override, val);
+            return resolved;
+        }
+
+        for (Map.Entry<String, Object> fu : plan.fieldUpdates.entrySet()) {
+            String rootCol = fu.getKey();
+            Object rootVal = fu.getValue();
+            String matchedCol = matchSingleChildColumn(rootCol, tableCols, efk, plan.isKeyCascade);
+            if (matchedCol != null) {
+                Object val = (tableValueOverrides != null && tableValueOverrides.containsKey(tableName) && resolved.isEmpty())
+                        ? tableValueOverrides.get(tableName)
+                        : rootVal;
+                resolved.put(matchedCol, val);
+            }
+        }
+        return resolved;
+    }
+
+    private String matchSingleChildColumn(String rootCol, List<String> tableCols, ExportedForeignKey efk, boolean isKeyCascade) {
+        if (rootCol == null || tableCols == null) return null;
+
+        // If key cascade and this root column is one of the FK parent columns, map to its corresponding child FK column
+        if (isKeyCascade && efk != null && efk.parentColumns != null && efk.childColumns != null) {
+            for (int i = 0; i < efk.parentColumns.size() && i < efk.childColumns.size(); i++) {
+                if (rootCol.equalsIgnoreCase(efk.parentColumns.get(i))) {
+                    return efk.childColumns.get(i);
+                }
+            }
+        }
+
+        // 1. Exact match (case-insensitive)
+        for (String col : tableCols) {
+            if (col.equalsIgnoreCase(rootCol)) {
+                return col;
+            }
+        }
+
+        // 2. Suffix match: e.g. customer_first_name, user_first_name, billing_first_name
+        String rootLower = rootCol.toLowerCase();
+        for (String col : tableCols) {
+            String lower = col.toLowerCase();
+            if (lower.endsWith("_" + rootLower) || lower.endsWith(rootLower)) {
+                return col;
+            }
+        }
+
+        return null;
     }
 
     private String resolveChildUpdateColumn(String tableName,
@@ -2385,24 +2487,7 @@ public class DatabaseManager {
         }
 
         String rootCol = plan.fieldUpdates.keySet().iterator().next();
-
-        // 1. Exact match (case-insensitive)
-        for (String col : tableCols) {
-            if (col.equalsIgnoreCase(rootCol)) {
-                return col;
-            }
-        }
-
-        // 2. Suffix match: e.g. customer_first_name, user_first_name, billing_first_name
-        for (String col : tableCols) {
-            String lower = col.toLowerCase();
-            String rootLower = rootCol.toLowerCase();
-            if (lower.endsWith("_" + rootLower) || lower.endsWith(rootLower)) {
-                return col;
-            }
-        }
-
-        return null;
+        return matchSingleChildColumn(rootCol, tableCols, efk, plan.isKeyCascade);
     }
 
     private Object resolveChildNewValue(String tableName, String targetCol, CascadeUpdatePlan plan, Map<String, Object> tableValueOverrides) {
@@ -2429,16 +2514,39 @@ public class DatabaseManager {
         }
         for (CascadeUpdateRowNode node : allNodes) {
             CascadeUpdateTableMapping mapping = plan.tableMappings.get(node.tableName);
-            if (mapping != null && mapping.isIncluded && mapping.targetColumn != null && !mapping.targetColumn.trim().isEmpty()) {
-                node.updateColumn = mapping.targetColumn;
-                node.newValue = mapping.newValue;
-                node.oldValue = findRowValueIgnoreCase(node.allRowValues, mapping.targetColumn);
+            Map<String, Object> effectiveUpdates = new LinkedHashMap<>();
+            if (mapping != null && mapping.isIncluded) {
+                if (mapping.columnUpdates != null && !mapping.columnUpdates.isEmpty()) {
+                    for (Map.Entry<String, Object> cu : mapping.columnUpdates.entrySet()) {
+                        if (cu.getKey() != null && !cu.getKey().trim().isEmpty()) {
+                            effectiveUpdates.put(cu.getKey().trim(), cu.getValue());
+                        }
+                    }
+                } else if (mapping.targetColumn != null && !mapping.targetColumn.trim().isEmpty()) {
+                    effectiveUpdates.put(mapping.targetColumn.trim(), mapping.newValue);
+                }
+            }
+
+            if (!effectiveUpdates.isEmpty()) {
+                node.columnUpdates.clear();
+                node.columnUpdates.putAll(effectiveUpdates);
+                node.oldValues.clear();
+                for (String colKey : effectiveUpdates.keySet()) {
+                    node.oldValues.put(colKey, findRowValueIgnoreCase(node.allRowValues, colKey));
+                }
+                String firstCol = effectiveUpdates.keySet().iterator().next();
+                node.updateColumn = firstCol;
+                node.newValue = effectiveUpdates.get(firstCol);
+                node.oldValue = node.oldValues.get(firstCol);
                 node.isIncluded = true;
                 activeNodes.add(node);
                 int updatedCount = plan.tableCounts.getOrDefault(node.tableName, 0) + 1;
                 plan.tableCounts.put(node.tableName, updatedCount);
                 mapping.affectedRowCount = updatedCount;
             } else {
+                node.columnUpdates.clear();
+                node.oldValues.clear();
+                node.updateColumn = null;
                 node.isIncluded = false;
             }
         }
@@ -2480,16 +2588,40 @@ public class DatabaseManager {
             StringBuilder preview = new StringBuilder("UPDATE ").append(quoteTableName(node.tableName)).append(" SET ");
             List<Object> params = new ArrayList<>();
             List<ColumnDefinition> paramColDefs = new ArrayList<>();
+            StringBuilder stepDesc = new StringBuilder();
 
-            ColumnDefinition updateColDef = node.updateColumn != null ? colDefMap.get(node.updateColumn.toLowerCase()) : null;
-            Object typedNewVal = coerceValueForColumn(node.newValue, updateColDef);
+            Map<String, Object> updatesToApply = !node.columnUpdates.isEmpty()
+                    ? node.columnUpdates
+                    : Collections.singletonMap(node.updateColumn, node.newValue);
 
-            sql.append(quoteColumnName(node.updateColumn)).append(" = ? WHERE ");
-            preview.append(quoteColumnName(node.updateColumn)).append(" = ");
-            appendFormattedSqlLiteral(preview, typedNewVal);
+            Object primaryTypedVal = null;
+            boolean firstSet = true;
+            for (Map.Entry<String, Object> setEntry : updatesToApply.entrySet()) {
+                String colName = setEntry.getKey();
+                ColumnDefinition updateColDef = colName != null ? colDefMap.get(colName.toLowerCase()) : null;
+                Object typedNewVal = coerceValueForColumn(setEntry.getValue(), updateColDef);
+                if (firstSet) {
+                    primaryTypedVal = typedNewVal;
+                } else {
+                    sql.append(", ");
+                    preview.append(", ");
+                    stepDesc.append(", ");
+                }
+                firstSet = false;
+
+                sql.append(quoteColumnName(colName)).append(" = ?");
+                preview.append(quoteColumnName(colName)).append(" = ");
+                appendFormattedSqlLiteral(preview, typedNewVal);
+                params.add(typedNewVal);
+                paramColDefs.add(updateColDef);
+
+                Object oldV = node.oldValues.containsKey(colName) ? node.oldValues.get(colName) : node.oldValue;
+                stepDesc.append(colName).append(" ('").append(oldV != null ? oldV : "<NULL>")
+                        .append("' ➔ '").append(typedNewVal != null ? typedNewVal : "<NULL>").append("')");
+            }
+
+            sql.append(" WHERE ");
             preview.append(" WHERE ");
-            params.add(typedNewVal);
-            paramColDefs.add(updateColDef);
 
             boolean first = true;
             for (Map.Entry<String, Object> entry : node.keyValues.entrySet()) {
@@ -2518,8 +2650,7 @@ public class DatabaseManager {
             preview.append(";");
 
             script.append("-- Step ").append(step++).append(": [").append(node.tableName).append("] ")
-                  .append(node.updateColumn).append(" ('").append(node.oldValue != null ? node.oldValue : "<NULL>")
-                  .append("' ➔ '").append(typedNewVal != null ? typedNewVal : "<NULL>").append("')\n");
+                  .append(stepDesc).append("\n");
             script.append("-- ").append(node.relationReason).append("\n");
             script.append(preview.toString()).append("\n\n");
 
@@ -2531,7 +2662,7 @@ public class DatabaseManager {
                     preview.toString(),
                     node.updateColumn,
                     node.oldValue,
-                    typedNewVal,
+                    primaryTypedVal,
                     node.relationReason
             ));
         }

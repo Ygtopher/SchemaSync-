@@ -433,4 +433,85 @@ public class CascadeUpdateTest {
             }
         }
     }
+
+    @Test
+    void testMultiColumnCascadeUpdateUpdatesAllMatchingColumnsAcrossLinkedTables() throws Exception {
+        DatabaseManager pgDb = new DatabaseManager();
+        try (Connection h2Conn = DriverManager.getConnection(
+                "jdbc:h2:mem:test_pg_cascade_multi_" + System.nanoTime() + ";MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE")) {
+            pgDb.connection = h2Conn;
+
+            try (Statement st = h2Conn.createStatement()) {
+                st.execute("CREATE TABLE ad_cli (" +
+                        "id_client INTEGER PRIMARY KEY, " +
+                        "n_guichet INTEGER, " +
+                        "id_ag INTEGER, " +
+                        "statut VARCHAR(30)" +
+                        ")");
+                // Child table has TWO matching columns (n_guichet & id_ag)
+                st.execute("CREATE TABLE ad_cpt (" +
+                        "id_cpt INTEGER PRIMARY KEY, " +
+                        "id_client INTEGER REFERENCES ad_cli(id_client), " +
+                        "n_guichet INTEGER, " +
+                        "id_ag INTEGER" +
+                        ")");
+                // Second child table has only ONE matching column (statut)
+                st.execute("CREATE TABLE ad_dcr (" +
+                        "id_dcr INTEGER PRIMARY KEY, " +
+                        "id_client INTEGER REFERENCES ad_cli(id_client), " +
+                        "statut VARCHAR(30)" +
+                        ")");
+
+                st.execute("INSERT INTO ad_cli (id_client, n_guichet, id_ag, statut) VALUES (701006142, 5, 1, 'EN_ATTENTE')");
+                st.execute("INSERT INTO ad_cpt (id_cpt, id_client, n_guichet, id_ag) VALUES (10, 701006142, 5, 1)");
+                st.execute("INSERT INTO ad_dcr (id_dcr, id_client, statut) VALUES (20, 701006142, 'EN_ATTENTE')");
+            }
+
+            Map<String, Object> targetRow = new LinkedHashMap<>();
+            targetRow.put("id_client", 701006142);
+            targetRow.put("n_guichet", 5);
+            targetRow.put("id_ag", 1);
+            targetRow.put("statut", "EN_ATTENTE");
+
+            // Update 3 columns simultaneously (mixed strict integer + varchar types)
+            Map<String, Object> fieldUpdates = new LinkedHashMap<>();
+            fieldUpdates.put("n_guichet", "17");
+            fieldUpdates.put("id_ag", "2");
+            fieldUpdates.put("statut", "ACTIF");
+
+            DatabaseManager.CascadeUpdatePlan plan = pgDb.buildCascadeUpdatePlan(
+                    "ad_cli",
+                    Collections.singletonList(targetRow),
+                    fieldUpdates
+            );
+
+            assertEquals(3, plan.totalRows, "All 3 rows (ad_cli, ad_cpt, ad_dcr) should be included");
+            assertEquals(3, plan.tableMappings.get("ad_cli").columnUpdates.size());
+            assertEquals(2, plan.tableMappings.get("ad_cpt").columnUpdates.size());
+            assertEquals(1, plan.tableMappings.get("ad_dcr").columnUpdates.size());
+            assertTrue(plan.rootNodes.get(0).getDisplayLabel().contains("n_guichet"));
+            assertTrue(plan.rootNodes.get(0).getDisplayLabel().contains("id_ag"));
+            assertTrue(plan.rootNodes.get(0).getDisplayLabel().contains("statut"));
+
+            pgDb.executeCascadeUpdatePlan(plan);
+
+            try (Statement st = h2Conn.createStatement()) {
+                try (ResultSet rs = st.executeQuery("SELECT n_guichet, id_ag, statut FROM ad_cli WHERE id_client = 701006142")) {
+                    assertTrue(rs.next());
+                    assertEquals(17, rs.getInt("n_guichet"));
+                    assertEquals(2, rs.getInt("id_ag"));
+                    assertEquals("ACTIF", rs.getString("statut"));
+                }
+                try (ResultSet rs = st.executeQuery("SELECT n_guichet, id_ag FROM ad_cpt WHERE id_cpt = 10")) {
+                    assertTrue(rs.next());
+                    assertEquals(17, rs.getInt("n_guichet"));
+                    assertEquals(2, rs.getInt("id_ag"));
+                }
+                try (ResultSet rs = st.executeQuery("SELECT statut FROM ad_dcr WHERE id_dcr = 20")) {
+                    assertTrue(rs.next());
+                    assertEquals("ACTIF", rs.getString("statut"));
+                }
+            }
+        }
+    }
 }

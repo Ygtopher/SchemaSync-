@@ -1,8 +1,28 @@
 # SchemaSync Changelog & Version History
 
-**Current Version:** 2.4.14  
+**Current Version:** 2.4.15  
 **Author:** NSENGIYUMVA Christophe  
 *Copyright © 2026 NSENGIYUMVA Christophe. All rights reserved.*
+
+---
+
+## [v2.4.15] - 2026-12-03
+### Searchable Column Picker & Multi-Column Cascade Update Studio
+
+#### ✨ New Features: Searchable Column Selection & Multi-Column Cascading (`BrowseTabPanel`, `CascadeUpdateDialog`, `RowInspectorDrawer`, `DatabaseManager`)
+* **Searchable Column Picker (`SearchableComboBox`):**
+  * Replaced the plain column dropdown in the **`⚡ Configure Multi-Table Cascade Update`** dialog with a live-filtering **`SearchableComboBox`**, allowing you to type any substring to locate columns immediately in wide tables (or click to browse the full dropdown).
+  * Also upgraded both **Root Table** and **Field to Update** dropdowns inside **`CascadeUpdateDialog`** to `SearchableComboBox`.
+* **Multi-Column Cascade Updates (`+ Add Another Column` / `+ Add Column`):**
+  * Added a **`+ Add Another Column`** button (with per-row **`✕`** remove buttons, smart next-unused-column defaults, auto-populated current values, and duplicate/invalid column validation) in the **`⚡ Configure Multi-Table Cascade Update`** modal so you can cascade multiple columns simultaneously in a single atomic transaction.
+  * Added a **`+ Add Column`** button and interactive removable **`⚡ col = val`** chips strip directly inside the **Multi-Table Cascade Update Studio** to add or remove columns and re-analyze linked records live.
+  * Upgraded **Row Inspector Drawer** (`RowInspectorDrawer.openCascadeUpdateFromDrawer`) so all modified columns—not just the last edited field—are forwarded into Cascade Update.
+* **Atomic Multi-Column Engine & Preview (`DatabaseManager`):**
+  * Extended `CascadeUpdateRowNode` and `CascadeUpdateTableMapping` with `columnUpdates` maps so every requested column is independently matched across referencing child and parent tables (exact match, suffix match, and FK key cascade).
+  * Generates a single atomic, strictly-typed `UPDATE <table> SET col1 = ?, col2 = ?, ... WHERE ...` statement per affected row with full PostgreSQL JDBC type coercion across mixed column types (`integer`, `bigint`, `numeric`, `boolean`, `date`, `timestamp`, `uuid`, `varchar`, `NULL`).
+  * Highlights all updated columns (`⚡`) in the **Selected Record Column Details** grid, **Relational Dependency Tree**, **Column & Table Mapping Configurator**, and **Affected Tables Breakdown**.
+* **Automated Test Coverage (`CascadeUpdateTest`):**
+  * Added `testMultiColumnCascadeUpdateUpdatesAllMatchingColumnsAcrossLinkedTables` verifying a 3-column mixed-type (`integer` + `varchar`) cascade update across 3 foreign-key-linked tables (`ad_cli` → `ad_cpt`, `ad_dcr`).
 
 ---
 

@@ -1126,52 +1126,253 @@ import java.util.List;
             return;
         }
 
-        JComboBox<String> colBox = new JComboBox<>(colNames.toArray(new String[0]));
-        for (String c : colNames) {
-            if (c.equalsIgnoreCase("first_name") || c.equalsIgnoreCase("name")) {
-                colBox.setSelectedItem(c);
-                break;
-            }
-        }
-        if (colBox.getSelectedIndex() <= 0 && colNames.size() > 1) {
-            colBox.setSelectedIndex(1);
-        }
+        // Interactive modal dialog with searchable column picker(s) and "+ Add Column" support
+        final List<com.dbtool.ui.components.SearchableComboBox<String>> colCombos = new ArrayList<>();
+        final List<JTextField> valFields = new ArrayList<>();
+        final List<JButton> removeButtons = new ArrayList<>();
+        final List<JPanel> rowPanels = new ArrayList<>();
 
-        JTextField newValField = new JTextField(20);
-        if (!targetRows.isEmpty()) {
-            String selectedCol = (String) colBox.getSelectedItem();
-            Object currVal = targetRows.get(0).get(selectedCol);
-            if (currVal != null) newValField.setText(currVal.toString());
-        }
+        JDialog cfgDialog = new JDialog(mainFrame, "⚡ Configure Multi-Table Cascade Update", true);
+        cfgDialog.setLayout(new BorderLayout(10, 10));
+        ((JComponent) cfgDialog.getContentPane()).setBorder(new javax.swing.border.EmptyBorder(14, 16, 12, 16));
 
-        colBox.addActionListener(ev -> {
-            if (!targetRows.isEmpty()) {
-                String sc = (String) colBox.getSelectedItem();
-                Object cv = targetRows.get(0).get(sc);
-                newValField.setText(cv != null ? cv.toString() : "");
+        JPanel topInfo = new JPanel(new BorderLayout(8, 4));
+        JLabel tblLabel = new JLabel("Target Table:");
+        tblLabel.setFont(com.dbtool.util.ThemeManager.getUiFont(Font.BOLD, 12));
+        JLabel tblVal = new JLabel("<html><b>" + tbl + "</b> (" + (targetRows.isEmpty() ? "All / Filtered" : targetRows.size() + " row(s) selected") + ")</html>");
+        topInfo.add(tblLabel, BorderLayout.WEST);
+        topInfo.add(tblVal, BorderLayout.CENTER);
+        cfgDialog.add(topInfo, BorderLayout.NORTH);
+
+        JPanel rowsContainer = new JPanel();
+        rowsContainer.setLayout(new BoxLayout(rowsContainer, BoxLayout.Y_AXIS));
+
+        // Column headers for the dynamic rows
+        JPanel colHeaders = new JPanel(new GridBagLayout());
+        colHeaders.setMaximumSize(new Dimension(Integer.MAX_VALUE, 24));
+        GridBagConstraints hgc = new GridBagConstraints();
+        hgc.insets = new Insets(0, 0, 4, 8);
+        hgc.fill = GridBagConstraints.HORIZONTAL;
+        hgc.anchor = GridBagConstraints.WEST;
+        hgc.gridx = 0; hgc.weightx = 0.52;
+        JLabel colHdr = new JLabel("Column to Cascade (type to search):");
+        colHdr.setFont(com.dbtool.util.ThemeManager.getUiFont(Font.BOLD, 12));
+        colHeaders.add(colHdr, hgc);
+        hgc.gridx = 1; hgc.weightx = 0.48;
+        JLabel valHdr = new JLabel("New Value:");
+        valHdr.setFont(com.dbtool.util.ThemeManager.getUiFont(Font.BOLD, 12));
+        colHeaders.add(valHdr, hgc);
+        hgc.gridx = 2; hgc.weightx = 0;
+        colHeaders.add(Box.createHorizontalStrut(30), hgc);
+
+        Runnable syncRemoveVisibility = () -> {
+            boolean canRemove = removeButtons.size() > 1;
+            for (JButton b : removeButtons) {
+                b.setEnabled(canRemove);
+                b.setVisible(canRemove);
             }
+        };
+
+        Runnable addColumnRow = () -> {
+            JPanel rowPanel = new JPanel(new GridBagLayout());
+            rowPanel.setMaximumSize(new Dimension(Integer.MAX_VALUE, 36));
+            GridBagConstraints gc = new GridBagConstraints();
+            gc.insets = new Insets(3, 0, 3, 8);
+            gc.fill = GridBagConstraints.HORIZONTAL;
+
+            com.dbtool.ui.components.SearchableComboBox<String> colBox = new com.dbtool.ui.components.SearchableComboBox<>(colNames);
+            colBox.setPreferredSize(new Dimension(230, 30));
+            colBox.setToolTipText("Type to filter columns or click to open the dropdown");
+
+            // Pick a smart default column not yet used in earlier rows
+            Set<String> alreadyPicked = new HashSet<>();
+            for (com.dbtool.ui.components.SearchableComboBox<String> existing : colCombos) {
+                String sel = existing.getSelectedText();
+                if (!sel.isEmpty()) alreadyPicked.add(sel.toLowerCase());
+            }
+            String defaultCol = null;
+            if (colCombos.isEmpty()) {
+                for (String c : colNames) {
+                    if (c.equalsIgnoreCase("first_name") || c.equalsIgnoreCase("name")) {
+                        defaultCol = c;
+                        break;
+                    }
+                }
+                if (defaultCol == null) {
+                    defaultCol = colNames.size() > 1 ? colNames.get(1) : colNames.get(0);
+                }
+            } else {
+                for (String c : colNames) {
+                    if (!alreadyPicked.contains(c.toLowerCase())) {
+                        defaultCol = c;
+                        break;
+                    }
+                }
+                if (defaultCol == null) defaultCol = colNames.get(0);
+            }
+            colBox.setSelectedItem(defaultCol);
+
+            JTextField newValField = new JTextField(18);
+            newValField.setPreferredSize(new Dimension(210, 30));
+            newValField.setToolTipText("New value to cascade (type <NULL> or leave empty for NULL on numeric/date columns)");
+            if (!targetRows.isEmpty() && defaultCol != null) {
+                Object currVal = targetRows.get(0).get(defaultCol);
+                if (currVal != null) newValField.setText(currVal.toString());
+            }
+
+            colBox.addActionListener(ev -> {
+                if (colBox.isAdjusting || targetRows.isEmpty()) return;
+                String sc = colBox.getSelectedText();
+                if (sc != null && !sc.isEmpty()) {
+                    Object cv = targetRows.get(0).get(sc);
+                    newValField.setText(cv != null ? cv.toString() : "");
+                }
+            });
+
+            JButton removeBtn = new JButton("✕");
+            removeBtn.setToolTipText("Remove this column");
+            removeBtn.setMargin(new Insets(2, 6, 2, 6));
+            removeBtn.setPreferredSize(new Dimension(30, 28));
+            removeBtn.setFocusPainted(false);
+
+            gc.gridx = 0; gc.weightx = 0.52;
+            rowPanel.add(colBox, gc);
+            gc.gridx = 1; gc.weightx = 0.48;
+            rowPanel.add(newValField, gc);
+            gc.gridx = 2; gc.weightx = 0; gc.insets = new Insets(3, 0, 3, 0);
+            rowPanel.add(removeBtn, gc);
+
+            colCombos.add(colBox);
+            valFields.add(newValField);
+            removeButtons.add(removeBtn);
+            rowPanels.add(rowPanel);
+
+            removeBtn.addActionListener(ev -> {
+                int idx = rowPanels.indexOf(rowPanel);
+                if (idx >= 0 && rowPanels.size() > 1) {
+                    colCombos.remove(idx);
+                    valFields.remove(idx);
+                    removeButtons.remove(idx);
+                    rowPanels.remove(idx);
+                    rowsContainer.remove(rowPanel);
+                    syncRemoveVisibility.run();
+                    rowsContainer.revalidate();
+                    rowsContainer.repaint();
+                    cfgDialog.pack();
+                }
+            });
+
+            rowsContainer.add(rowPanel);
+            syncRemoveVisibility.run();
+            rowsContainer.revalidate();
+            rowsContainer.repaint();
+            cfgDialog.pack();
+        };
+
+        // Start with one column row
+        addColumnRow.run();
+
+        JScrollPane rowsScroll = new JScrollPane(rowsContainer);
+        rowsScroll.setBorder(BorderFactory.createEmptyBorder());
+        rowsScroll.setHorizontalScrollBarPolicy(ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER);
+        rowsScroll.setPreferredSize(new Dimension(520, 120));
+
+        JButton addColBtn = new JButton("+ Add Another Column");
+        addColBtn.setFocusPainted(false);
+        addColBtn.setToolTipText("Add another column to cascade update in the same atomic transaction");
+        addColBtn.addActionListener(ev -> {
+            addColumnRow.run();
+            int targetH = Math.min(280, Math.max(90, rowPanels.size() * 40 + 12));
+            rowsScroll.setPreferredSize(new Dimension(520, targetH));
+            cfgDialog.pack();
+            // Focus the newly added searchable column combo
+            com.dbtool.ui.components.SearchableComboBox<String> lastBox = colCombos.get(colCombos.size() - 1);
+            SwingUtilities.invokeLater(() -> {
+                lastBox.requestFocusInWindow();
+                if (lastBox.getEditor() != null && lastBox.getEditor().getEditorComponent() instanceof JTextField) {
+                    ((JTextField) lastBox.getEditor().getEditorComponent()).selectAll();
+                }
+            });
         });
 
-        JPanel promptPanel = new JPanel(new GridLayout(3, 2, 8, 8));
-        promptPanel.add(new JLabel("Target Table:"));
-        promptPanel.add(new JLabel("<html><b>" + tbl + "</b> (" + (targetRows.isEmpty() ? "All / Filtered" : targetRows.size() + " row(s) selected") + ")</html>"));
-        promptPanel.add(new JLabel("Column to Cascade:"));
-        promptPanel.add(colBox);
-        promptPanel.add(new JLabel("New Value:"));
-        promptPanel.add(newValField);
+        JPanel centerPanel = new JPanel(new BorderLayout(0, 6));
+        centerPanel.add(colHeaders, BorderLayout.NORTH);
+        centerPanel.add(rowsScroll, BorderLayout.CENTER);
+        JPanel addRowBar = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 4));
+        addRowBar.add(addColBtn);
+        centerPanel.add(addRowBar, BorderLayout.SOUTH);
+        cfgDialog.add(centerPanel, BorderLayout.CENTER);
 
-        int opt = JOptionPane.showConfirmDialog(this, promptPanel,
-                "⚡ Configure Multi-Table Cascade Update",
-                JOptionPane.OK_CANCEL_OPTION, JOptionPane.PLAIN_MESSAGE);
-        if (opt != JOptionPane.OK_OPTION) return;
+        final boolean[] accepted = {false};
+        final Map<String, Object> collectedUpdates = new LinkedHashMap<>();
 
-        String chosenCol = (String) colBox.getSelectedItem();
-        String newVal = newValField.getText().trim();
-        if (chosenCol == null) return;
+        JButton okBtn = new JButton("OK");
+        okBtn.setFont(com.dbtool.util.ThemeManager.getUiFont(Font.BOLD, 12));
+        okBtn.setBackground(new Color(59, 130, 246));
+        okBtn.setForeground(Color.WHITE);
+        okBtn.setFocusPainted(false);
+
+        JButton cancelBtn = new JButton("Cancel");
+        cancelBtn.setFocusPainted(false);
+        cancelBtn.addActionListener(ev -> cfgDialog.dispose());
+
+        okBtn.addActionListener(ev -> {
+            collectedUpdates.clear();
+            Set<String> validColsLower = new HashSet<>();
+            Map<String, String> exactCaseLookup = new HashMap<>();
+            for (String c : colNames) {
+                validColsLower.add(c.toLowerCase());
+                exactCaseLookup.put(c.toLowerCase(), c);
+            }
+
+            for (int i = 0; i < colCombos.size(); i++) {
+                String rawCol = colCombos.get(i).getSelectedText();
+                if (rawCol.isEmpty() || !validColsLower.contains(rawCol.toLowerCase())) {
+                    JOptionPane.showMessageDialog(cfgDialog,
+                            "Row " + (i + 1) + ": Please select a valid column from table '" + tbl + "'.",
+                            "Invalid Column", JOptionPane.WARNING_MESSAGE);
+                    colCombos.get(i).requestFocusInWindow();
+                    return;
+                }
+                String exactCol = exactCaseLookup.get(rawCol.toLowerCase());
+                if (collectedUpdates.containsKey(exactCol)) {
+                    JOptionPane.showMessageDialog(cfgDialog,
+                            "Column '" + exactCol + "' is listed more than once. Please pick distinct columns.",
+                            "Duplicate Column", JOptionPane.WARNING_MESSAGE);
+                    colCombos.get(i).requestFocusInWindow();
+                    return;
+                }
+                collectedUpdates.put(exactCol, valFields.get(i).getText().trim());
+            }
+
+            if (collectedUpdates.isEmpty()) return;
+            accepted[0] = true;
+            cfgDialog.dispose();
+        });
+
+        // Escape key closes dialog
+        cfgDialog.getRootPane().registerKeyboardAction(
+                ev -> cfgDialog.dispose(),
+                KeyStroke.getKeyStroke(java.awt.event.KeyEvent.VK_ESCAPE, 0),
+                JComponent.WHEN_IN_FOCUSED_WINDOW
+        );
+
+        JPanel btnPanel = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
+        btnPanel.add(okBtn);
+        btnPanel.add(cancelBtn);
+        cfgDialog.add(btnPanel, BorderLayout.SOUTH);
+
+        rowsScroll.setPreferredSize(new Dimension(520, 52));
+        cfgDialog.pack();
+        cfgDialog.setMinimumSize(new Dimension(540, 210));
+        cfgDialog.setLocationRelativeTo(this);
+        cfgDialog.setVisible(true);
+
+        if (!accepted[0] || collectedUpdates.isEmpty()) return;
 
         setCursor(Cursor.getPredefinedCursor(Cursor.WAIT_CURSOR));
         try {
-            new com.dbtool.panels.CascadeUpdateDialog(mainFrame, mainFrame.getDbManager(), tbl, targetRows, chosenCol, newVal, this::loadTableData).setVisible(true);
+            new com.dbtool.panels.CascadeUpdateDialog(mainFrame, mainFrame.getDbManager(), tbl, targetRows, collectedUpdates, this::loadTableData).setVisible(true);
         } catch (Exception ex) {
             JOptionPane.showMessageDialog(this, "Failed to launch Cascade Update:\n" + ex.getMessage(), "Error", JOptionPane.ERROR_MESSAGE);
         } finally {
