@@ -32,14 +32,15 @@ import com.dbtool.session.SessionManager;
 import com.dbtool.ui.components.SessionTabBar;
 
 public class Main extends JFrame {
-    public static final String APP_VERSION = "2.4.25";
+    public static final String APP_VERSION = "2.4.26";
     private JTabbedPane tabbedPane;
     private com.dbtool.panels.MultiTabContainer<BrowseTab> browseTabContainer;
     private com.dbtool.panels.MultiTabContainer<VisualJoinTab> joinTabContainer;
     private com.dbtool.panels.QueryLogPanel queryLogPanel;
     private JSplitPane centerSplit;
+    private JSplitPane mainSplit;
     private JButton toggleQueryLogBtn;
-    private boolean isQueryLogMinimized = false;
+    private boolean isQueryLogMinimized = true;
     private int queryLogExpandedHeight = 220;
     private boolean isAdjustingQueryLogSplit = false;
 
@@ -1686,6 +1687,7 @@ public class Main extends JFrame {
         // Main layout: Schema sidebar left, tabs center
         queryLogPanel = new com.dbtool.panels.QueryLogPanel();
         queryLogPanel.setToggleCallback(this::toggleQueryLog);
+        queryLogPanel.setMinimizedUI(true);
 
         centerSplit = new JSplitPane(JSplitPane.VERTICAL_SPLIT, tabbedPane, queryLogPanel);
         centerSplit.setResizeWeight(1.0); // 100% of extra vertical space goes to top workspace
@@ -1809,21 +1811,16 @@ public class Main extends JFrame {
             }
         });
 
-        JSplitPane mainSplit = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, leftSidebarTabs, centerSplit);
-        mainSplit.setDividerLocation(230);
+        leftSidebarTabs.setMinimumSize(new Dimension(0, 0));
+        mainSplit = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, leftSidebarTabs, centerSplit);
+        mainSplit.setDividerLocation(0);
         // mainSplit.setOneTouchExpandable(true);
         mainSplit.setResizeWeight(0.0);
         add(mainSplit, BorderLayout.CENTER);
 
         // Hook up sidebar toggle from top header and Ctrl+B shortcut
         if (toggleSidebarBtn != null) {
-            toggleSidebarBtn.addActionListener(e -> {
-                if (mainSplit.getDividerLocation() <= 10) {
-                    mainSplit.setDividerLocation(230);
-                } else {
-                    mainSplit.setDividerLocation(0);
-                }
-            });
+            toggleSidebarBtn.addActionListener(e -> setSidebarMinimized(!isSidebarMinimized()));
         }
         getRootPane().registerKeyboardAction(e -> {
             if (toggleSidebarBtn != null) toggleSidebarBtn.doClick();
@@ -2137,6 +2134,16 @@ public class Main extends JFrame {
 
     public boolean isQueryLogMinimized() {
         return isQueryLogMinimized;
+    }
+
+    public void setSidebarMinimized(boolean minimize) {
+        if (mainSplit != null) {
+            mainSplit.setDividerLocation(minimize ? 0 : 230);
+        }
+    }
+
+    public boolean isSidebarMinimized() {
+        return mainSplit == null || mainSplit.getDividerLocation() <= 10;
     }
 
     public void openCommandPaletteDialog() {

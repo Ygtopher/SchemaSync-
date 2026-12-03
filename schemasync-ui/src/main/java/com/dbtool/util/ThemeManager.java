@@ -403,18 +403,9 @@ public class ThemeManager {
     }
 
     public static void chooseCustomWallpaper(Component parent, Component toggleButton) {
-        JFileChooser chooser = new JFileChooser();
-        chooser.setDialogTitle("Select Frosted Glass Backdrop Wallpaper");
-        chooser.setFileFilter(new javax.swing.filechooser.FileNameExtensionFilter(
-                "Images (*.png, *.jpg, *.jpeg, *.bmp, *.webp)", "png", "jpg", "jpeg", "bmp", "webp"));
-        if (wallpaperPath != null && !wallpaperPath.isBlank()) {
-            File prev = new File(wallpaperPath);
-            if (prev.getParentFile() != null && prev.getParentFile().exists()) {
-                chooser.setCurrentDirectory(prev.getParentFile());
-            }
-        }
-        if (chooser.showOpenDialog(parent) == JFileChooser.APPROVE_OPTION && chooser.getSelectedFile() != null) {
-            setWallpaperPath(chooser.getSelectedFile().getAbsolutePath(), toggleButton);
+        File chosen = com.dbtool.ui.components.WallpaperChooser.chooseWallpaper(parent, wallpaperPath);
+        if (chosen != null) {
+            setWallpaperPath(chosen.getAbsolutePath(), toggleButton);
         }
     }
 

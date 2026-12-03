@@ -57,6 +57,10 @@ public class SessionWorkspaceIsolationTest {
                 mainWindow = new Main();
                 assertEquals(0, mainWindow.getBrowseTabContainer().getTabs().size(),
                         "Browse & Search must start with all tabs closed by default");
+                assertTrue(mainWindow.isSidebarMinimized(),
+                        "Left schema sidebar must start minimized by default");
+                assertTrue(mainWindow.isQueryLogMinimized(),
+                        "Global Query Log must start minimized by default");
 
                 // 1. Connect & activate DB #1
                 DatabaseSession s1 = SessionManager.getInstance().registerSession("acb_gicumbi", "SQLITE", db1);
@@ -155,6 +159,10 @@ public class SessionWorkspaceIsolationTest {
                 mainWindow.detachSession(s1);
                 Main detached = s1.getDetachedWindow();
                 assertNotNull(detached, "Detached window must be created");
+                assertTrue(detached.isSidebarMinimized(),
+                        "Detached window must start with left schema sidebar minimized");
+                assertTrue(detached.isQueryLogMinimized(),
+                        "Detached window must start with Global Query Log minimized");
                 assertTrue(s1.isDetached());
                 assertEquals(initialQuery, detached.getSqlEditorPanel().getEditorText(),
                         "Detached window must preserve the SQL query from before detaching");

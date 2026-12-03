@@ -1,10 +1,27 @@
 # SchemaSync Changelog & Version History
 
-**Current Version:** 2.4.25  
+**Current Version:** 2.4.26  
 **Author:** NSENGIYUMVA Christophe  
 *Copyright © 2026 NSENGIYUMVA Christophe. All rights reserved.*
 
 ---
+
+## [v2.4.26] - 2026-12-03
+### Minimized Sidebar & Global Query Log by Default + Native Explorer Backdrop Picker
+
+#### 🗂️ Cleaner Default Workspace Layout (`Main`)
+- **Left Schema / Workspaces sidebar minimized by default:** Both main startup and detached database windows (`↗`) now initialize `mainSplit` at `dividerLocation = 0` (`isSidebarMinimized() == true`), giving maximum workspace width out of the box. Toggle anytime with `☰` or `Ctrl+B`.
+- **Global Query Log minimized by default:** Both main startup and detached database windows now start with `isQueryLogMinimized = true` (`queryLogPanel.setMinimizedUI(true)`), keeping the bottom query log collapsed until expanded via `▲` or `📜 Log`.
+
+#### 🖼️ Native OS Explorer Backdrop Image Picker (`WallpaperChooser`, `ThemeManager`)
+- **`🖼️ Choose Custom Backdrop Image...` now uses the native OS Explorer (`java.awt.FileDialog`):** Opens Windows Explorer / macOS Finder / Linux native picker directly in your previous wallpaper folder or `Pictures`, giving you instant OS thumbnails, **`Ctrl + Mouse Wheel`** icon/folder resizing, **Large / Extra Large Icons**, and **Preview Pane** with zero Java decoding lag.
+
+#### 🧪 Tests
+- Updated `SessionWorkspaceIsolationTest` to verify that both fresh `Main` windows and detached windows start with 0 open Browse tabs, a minimized left sidebar, and a minimized Global Query Log.
+
+---
+
+
 
 ## [v2.4.25] - 2026-12-03
 ### Fast Theme Switching, Clean Alt+Tab Repaint & Empty Browse/Join Startup
