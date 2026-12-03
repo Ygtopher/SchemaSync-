@@ -227,6 +227,16 @@ public class MultiTabContainer<T extends JPanel> extends JPanel {
         return tabs.isEmpty() ? null : tabs.get(0);
     }
 
+    public int getSelectedIndex() {
+        return tabbedPane.getSelectedIndex();
+    }
+
+    public void setSelectedIndex(int idx) {
+        if (idx >= 0 && idx < tabbedPane.getTabCount()) {
+            tabbedPane.setSelectedIndex(idx);
+        }
+    }
+
     public void clearAllTabs() {
         tabbedPane.removeAll();
         tabs.clear();

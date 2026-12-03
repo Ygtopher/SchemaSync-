@@ -1,8 +1,24 @@
 # SchemaSync Changelog & Version History
 
-**Current Version:** 2.4.17  
+**Current Version:** 2.4.18  
 **Author:** NSENGIYUMVA Christophe  
 *Copyright © 2026 NSENGIYUMVA Christophe. All rights reserved.*
+
+---
+
+## [v2.4.18] - 2026-12-03
+### Bidirectional Workspace State Preservation When Detaching & Re-Attaching Database Windows
+
+#### ✨ Bug Fix & Enhancement: Zero-Loss Detach (`↗`) & Re-Attach (`↙ Re-attach to Main`) (`Main`, `SessionManager`, `SqlEditorPanel`, `BrowseTabPanel`)
+* **Root Cause Fixed:** Previously, clicking **`↗`** to detach a database session into an independent floating window created a fresh `Main` window with blank Browse, Visual Join, and SQL Editor panels (and loaded the stale global disk draft), resetting any active query or search filters you had before detaching. Clicking **`↙ Re-attach to Main`** similarly discarded edits made inside the detached window.
+* **Bidirectional `WorkspaceTransferState` Transfer:**
+  * **On Detach (`Main → Detached Window`):** Captures the target session's complete live workspace state—all open **SQL Editor** scratchpad tabs, SQL text, caret position, and max-rows limit (`SqlScratchpadState`), all **Browse & Search** tabs (selected table, `WHERE` / `ORDER BY` filters, selected columns, `Distinct`, `LIMIT`, and active sub-tab), all **Visual Join Builder** tabs, **Compare Queries** SQL, and the active main tab—and restores them immediately in the detached window (re-executing filtered Browse/Join queries cleanly).
+  * **On Re-Attach (`Detached Window → Main`):** Captures all edits made inside the detached window prior to closing it and applies them directly back into that session's workspace in the main window.
+  * **Clean Main Window Handoff:** Detaching the currently active session in `Main` now automatically activates another attached database tab (when available) instead of leaving `Main` pointing at the detached session.
+  * **Non-Destructive Browse State Restore:** Guarded `BrowseTabPanel.restoreBrowseState(...)` with `suppressTableChangeReset` so the table and all `WHERE`/`ORDER BY` filters are restored completely before loading data.
+
+#### ✅ Automated Test Coverage (`SessionWorkspaceIsolationTest`)
+* Added `testDetachAndReattachPreservesSqlQueriesAndBrowseFilters` verifying full round-trip preservation of SQL queries, selected table, and `WHERE` filters across both **Detach** and **Re-attach**.
 
 ---
 

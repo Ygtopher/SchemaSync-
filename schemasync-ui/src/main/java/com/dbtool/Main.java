@@ -32,7 +32,7 @@ import com.dbtool.session.SessionManager;
 import com.dbtool.ui.components.SessionTabBar;
 
 public class Main extends JFrame {
-    public static final String APP_VERSION = "2.4.17";
+    public static final String APP_VERSION = "2.4.18";
     private JTabbedPane tabbedPane;
     private com.dbtool.panels.MultiTabContainer<BrowseTab> browseTabContainer;
     private com.dbtool.panels.MultiTabContainer<VisualJoinTab> joinTabContainer;
@@ -837,8 +837,128 @@ public class Main extends JFrame {
         }
     }
 
+    public static class WorkspaceTransferState {
+        public SqlEditorPanel.SqlScratchpadState sqlScratchpads;
+        public final List<com.dbtool.model.SessionSnapshot.BrowseState> browseTabs = new ArrayList<>();
+        public int activeBrowseTabIndex = 0;
+        public final List<com.dbtool.model.VisualJoinState> joinTabs = new ArrayList<>();
+        public int activeJoinTabIndex = 0;
+        public int selectedMainTabIndex = 0;
+        public String compareQueryA;
+        public String compareQueryB;
+    }
+
+    public WorkspaceTransferState captureSessionWorkspaceState(DatabaseSession session) {
+        WorkspaceTransferState state = new WorkspaceTransferState();
+        SessionWorkspace ws = (session != null) ? sessionWorkspaces.get(session.getId()) : null;
+        boolean isCurrentlyShown = (session == null || session.equals(this.activeSession));
+
+        com.dbtool.panels.MultiTabContainer<BrowseTab> browseContainer =
+                ws != null ? ws.browseTabContainer : this.browseTabContainer;
+        com.dbtool.panels.MultiTabContainer<VisualJoinTab> joinContainer =
+                ws != null ? ws.joinTabContainer : this.joinTabContainer;
+        SqlEditorPanel sqlPanel =
+                ws != null ? ws.sqlEditorPanel : this.sqlEditorPanel;
+
+        if (sqlPanel != null) {
+            state.sqlScratchpads = sqlPanel.captureScratchpadState();
+        }
+        if (browseContainer != null) {
+            for (BrowseTab tab : browseContainer.getTabs()) {
+                state.browseTabs.add(tab.captureBrowseState());
+            }
+            state.activeBrowseTabIndex = Math.max(0, browseContainer.getSelectedIndex());
+        }
+        if (joinContainer != null) {
+            for (VisualJoinTab tab : joinContainer.getTabs()) {
+                state.joinTabs.add(tab.captureJoinState());
+            }
+            state.activeJoinTabIndex = Math.max(0, joinContainer.getSelectedIndex());
+        }
+        if (isCurrentlyShown && tabbedPane != null) {
+            state.selectedMainTabIndex = Math.max(0, tabbedPane.getSelectedIndex());
+        } else if (ws != null) {
+            state.selectedMainTabIndex = Math.max(0, ws.selectedMainTabIndex);
+        }
+        if (isCurrentlyShown && tableComparePanel != null) {
+            state.compareQueryA = tableComparePanel.getQueryA();
+            state.compareQueryB = tableComparePanel.getQueryB();
+        }
+        return state;
+    }
+
+    public void applySessionWorkspaceState(DatabaseSession session, WorkspaceTransferState state) {
+        if (state == null) return;
+        if (session != null && !session.equals(this.activeSession)) {
+            activateSession(session);
+        }
+        applyWorkspaceTransferStateToCurrentPanels(state);
+    }
+
+    private void applyWorkspaceTransferStateToCurrentPanels(WorkspaceTransferState state) {
+        if (state == null) return;
+
+        // 1. Restore SQL Editor scratchpads & active query
+        if (sqlEditorPanel != null && state.sqlScratchpads != null) {
+            sqlEditorPanel.restoreScratchpadState(state.sqlScratchpads);
+        }
+
+        // 2. Restore Browse & Search tabs (table, WHERE filters, ORDER BY, columns, limit)
+        if (browseTabContainer != null && !state.browseTabs.isEmpty()) {
+            browseTabContainer.clearAllTabs();
+            for (com.dbtool.model.SessionSnapshot.BrowseState bs : state.browseTabs) {
+                BrowseTab tab = browseTabContainer.addNewTabAndGet();
+                tab.refreshTables();
+                tab.restoreBrowseState(bs);
+                if (dbManager != null && dbManager.isConnected() && bs.tableName != null && !bs.tableName.trim().isEmpty()) {
+                    tab.loadTableData();
+                }
+            }
+            browseTabContainer.setSelectedIndex(state.activeBrowseTabIndex);
+        }
+
+        // 3. Restore Visual Join Builder tabs
+        if (joinTabContainer != null && !state.joinTabs.isEmpty()) {
+            joinTabContainer.clearAllTabs();
+            for (com.dbtool.model.VisualJoinState js : state.joinTabs) {
+                VisualJoinTab tab = joinTabContainer.addNewTabAndGet();
+                tab.refreshTables();
+                tab.restoreJoinState(js);
+                if (dbManager != null && dbManager.isConnected() && js.baseTable != null && !js.baseTable.trim().isEmpty()) {
+                    tab.executeVisualJoin();
+                }
+            }
+            joinTabContainer.setSelectedIndex(state.activeJoinTabIndex);
+        }
+
+        // 4. Restore Table Compare queries
+        if (tableComparePanel != null) {
+            if (state.compareQueryA != null) tableComparePanel.setQueryA(state.compareQueryA);
+            if (state.compareQueryB != null) tableComparePanel.setQueryB(state.compareQueryB);
+        }
+
+        // 5. Restore active main tab
+        if (tabbedPane != null && state.selectedMainTabIndex >= 0 && state.selectedMainTabIndex < tabbedPane.getTabCount()) {
+            tabbedPane.setSelectedIndex(state.selectedMainTabIndex);
+        }
+        if (this.activeSession != null) {
+            SessionWorkspace ws = sessionWorkspaces.get(this.activeSession.getId());
+            if (ws != null) {
+                ws.selectedMainTabIndex = state.selectedMainTabIndex;
+                ws.tablesInitialized = true;
+            }
+        }
+    }
+
     public void detachSession(DatabaseSession session) {
         SessionManager.getInstance().detachSession(session, this);
+        // If we just detached the currently active session in Main, switch Main to another attached session if available
+        if (session != null && session.equals(this.activeSession)) {
+            DatabaseSession next = SessionManager.getInstance().getActiveSession();
+            if (next != null && !next.isDetached()) {
+                activateSession(next);
+            }
+        }
         if (sessionTabBar != null) {
             sessionTabBar.rebuildTabs();
         }
@@ -963,10 +1083,14 @@ public class Main extends JFrame {
     }
 
     public Main() {
-        this(null, null);
+        this(null, null, null);
     }
 
     public Main(DatabaseSession initialSession, Main parentMainWindow) {
+        this(initialSession, parentMainWindow, null);
+    }
+
+    public Main(DatabaseSession initialSession, Main parentMainWindow, WorkspaceTransferState initialTransferState) {
         this.attachedSession = initialSession;
         this.parentMainWindow = parentMainWindow;
         this.isDetachedWindow = (initialSession != null);
@@ -986,9 +1110,9 @@ public class Main extends JFrame {
         setLocationRelativeTo(null);
         loadAppIcons();
 
-        // Initialize new panels
+        // Initialize new panels (detached windows restore transferred state instead of loading disk draft)
         schemaPanel = new SchemaPanel(dbManager);
-        sqlEditorPanel = createConfiguredSqlEditorPanel(dbManager, true);
+        sqlEditorPanel = createConfiguredSqlEditorPanel(dbManager, !isDetachedWindow);
         erDiagramPanel = new ErDiagramPanel();
         erDiagramPanel.setTableActionHandler(new ErDiagramPanel.TableActionHandler() {
             @Override
@@ -1880,7 +2004,11 @@ public class Main extends JFrame {
                 }
             });
         } else {
-            SwingUtilities.invokeLater(this::populateTablesUI);
+            // Populate tables and restore exact workspace state transferred from the parent window
+            populateTablesUI(true);
+            if (initialTransferState != null) {
+                applyWorkspaceTransferStateToCurrentPanels(initialTransferState);
+            }
             addWindowListener(new java.awt.event.WindowAdapter() {
                 @Override
                 public void windowClosing(java.awt.event.WindowEvent e) {

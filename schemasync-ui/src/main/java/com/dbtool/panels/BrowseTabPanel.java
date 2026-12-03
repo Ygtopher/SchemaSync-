@@ -2188,8 +2188,13 @@ import java.util.List;
 
         public void restoreBrowseState(com.dbtool.model.SessionSnapshot.BrowseState bs) {
             if (bs == null) return;
-            if (bs.tableName != null && !bs.tableName.isEmpty()) {
-                browseTableDropdown.setSelectedItem(bs.tableName);
+            suppressTableChangeReset = true;
+            try {
+                if (bs.tableName != null && !bs.tableName.isEmpty()) {
+                    browseTableDropdown.setSelectedItem(bs.tableName);
+                }
+            } finally {
+                suppressTableChangeReset = false;
             }
             browseDistinctCheckbox.setSelected(bs.distinct);
             if (bs.limit != null) limitField.setText(bs.limit);
@@ -2218,6 +2223,7 @@ import java.util.List;
                     }
                 }
             }
+            refreshOrderByDropdown();
             browseWhereContainer.revalidate(); browseWhereContainer.repaint();
             browseOrderByContainer.revalidate(); browseOrderByContainer.repaint();
         }

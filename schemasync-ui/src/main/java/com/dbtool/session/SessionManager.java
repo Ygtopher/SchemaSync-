@@ -105,8 +105,13 @@ public class SessionManager {
     public synchronized void detachSession(DatabaseSession session, Main parentWindow) {
         if (session == null || session.isDetached()) return;
 
+        Main sourceWindow = parentWindow != null ? parentWindow : primaryMainWindow;
+        Main.WorkspaceTransferState transferState = (sourceWindow != null)
+                ? sourceWindow.captureSessionWorkspaceState(session)
+                : null;
+
         session.setDetached(true);
-        Main detachedWindow = new Main(session, parentWindow != null ? parentWindow : primaryMainWindow);
+        Main detachedWindow = new Main(session, sourceWindow, transferState);
         session.setDetachedWindow(detachedWindow);
 
         if (parentWindow != null) {
@@ -142,7 +147,11 @@ public class SessionManager {
         if (session == null || !session.isDetached()) return;
 
         Main detachedWin = session.getDetachedWindow();
+        Main.WorkspaceTransferState returnedState = null;
         if (detachedWin != null) {
+            try {
+                returnedState = detachedWin.captureSessionWorkspaceState(session);
+            } catch (Exception ignored) {}
             try {
                 detachedWin.dispose();
             } catch (Exception ignored) {}
@@ -152,9 +161,13 @@ public class SessionManager {
         session.setDetached(false);
         activeSession = session;
 
+        final Main.WorkspaceTransferState finalReturnedState = returnedState;
         if (primaryMainWindow != null) {
             SwingUtilities.invokeLater(() -> {
                 primaryMainWindow.activateSession(session);
+                if (finalReturnedState != null) {
+                    primaryMainWindow.applySessionWorkspaceState(session, finalReturnedState);
+                }
                 primaryMainWindow.toFront();
                 primaryMainWindow.requestFocus();
             });

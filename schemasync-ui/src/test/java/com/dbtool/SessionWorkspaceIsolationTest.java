@@ -116,4 +116,77 @@ public class SessionWorkspaceIsolationTest {
             fail("Session workspace isolation check failed", failure.get());
         }
     }
+
+    @Test
+    void testDetachAndReattachPreservesSqlQueriesAndBrowseFilters() throws Exception {
+        DatabaseManager db1 = new DatabaseManager();
+        db1.connection = DriverManager.getConnection("jdbc:sqlite::memory:");
+        try (Statement st = db1.connection.createStatement()) {
+            st.execute("CREATE TABLE ad_cli (id_client INTEGER PRIMARY KEY, n_guichet INTEGER, nom TEXT)");
+            st.execute("INSERT INTO ad_cli VALUES (701006142, 17, 'Alice')");
+        }
+
+        AtomicReference<Throwable> failure = new AtomicReference<>();
+
+        SwingUtilities.invokeAndWait(() -> {
+            try {
+                SessionManager.getInstance().closeAllSessions();
+                mainWindow = new Main();
+
+                DatabaseSession s1 = SessionManager.getInstance().registerSession("acb_gicumbi", "SQLITE", db1);
+                mainWindow.activateSession(s1);
+
+                String initialQuery = "SELECT * FROM ad_cli WHERE n_guichet = 17;";
+                mainWindow.getSqlEditorPanel().setEditorText(initialQuery);
+                Main.BrowseTab browse1 = mainWindow.getBrowseTabContainer().getActiveTab();
+                assertNotNull(browse1);
+                browse1.setBrowseTableDropdownValue("ad_cli");
+                browse1.addBrowseWhereRow();
+                assertEquals("ad_cli", browse1.browseTableDropdown.getSelectedItem());
+                assertEquals(1, browse1.captureBrowseState().wheres.size());
+
+                // Detach session -> detached window must preserve SQL query, selected table, and WHERE filter!
+                mainWindow.detachSession(s1);
+                Main detached = s1.getDetachedWindow();
+                assertNotNull(detached, "Detached window must be created");
+                assertTrue(s1.isDetached());
+                assertEquals(initialQuery, detached.getSqlEditorPanel().getEditorText(),
+                        "Detached window must preserve the SQL query from before detaching");
+                Main.BrowseTab detachedBrowse = detached.getBrowseTabContainer().getActiveTab();
+                assertNotNull(detachedBrowse);
+                assertEquals("ad_cli", detachedBrowse.browseTableDropdown.getSelectedItem(),
+                        "Detached window must preserve the selected Browse table");
+                assertEquals(1, detachedBrowse.captureBrowseState().wheres.size(),
+                        "Detached window must preserve active Browse WHERE filters");
+
+                // Edit query inside detached window and re-attach back to Main -> edits must carry back!
+                String updatedQuery = "SELECT id_client, nom FROM ad_cli WHERE n_guichet = 17;";
+                detached.getSqlEditorPanel().setEditorText(updatedQuery);
+                detached.reattachToMain();
+            } catch (Throwable t) {
+                failure.set(t);
+            }
+        });
+
+        // Wait for invokeLater inside reattachSession to complete on EDT
+        SwingUtilities.invokeAndWait(() -> {
+            try {
+                assertEquals("SELECT id_client, nom FROM ad_cli WHERE n_guichet = 17;",
+                        mainWindow.getSqlEditorPanel().getEditorText(),
+                        "Re-attaching must bring back SQL edits made in the detached window");
+                Main.BrowseTab reattachedBrowse = mainWindow.getBrowseTabContainer().getActiveTab();
+                assertNotNull(reattachedBrowse);
+                assertEquals("ad_cli", reattachedBrowse.browseTableDropdown.getSelectedItem(),
+                        "Re-attaching must preserve the Browse table");
+                assertEquals(1, reattachedBrowse.captureBrowseState().wheres.size(),
+                        "Re-attaching must preserve Browse WHERE filters");
+            } catch (Throwable t) {
+                failure.set(t);
+            }
+        });
+
+        if (failure.get() != null) {
+            fail("Detach/reattach workspace preservation failed", failure.get());
+        }
+    }
 }

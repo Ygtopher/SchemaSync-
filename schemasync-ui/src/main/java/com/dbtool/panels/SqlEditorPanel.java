@@ -51,6 +51,54 @@ public class SqlEditorPanel extends JPanel {
         this.dbManager = dbManager;
     }
 
+    public static class SqlScratchpadState {
+        public final List<String> titles = new ArrayList<>();
+        public final List<String> contents = new ArrayList<>();
+        public int activeIndex = 0;
+        public String maxRowsSelection = null;
+        public int caretPosition = 0;
+    }
+
+    public SqlScratchpadState captureScratchpadState() {
+        // Ensure currently edited scratchpad text is synced into scratchpadContents
+        if (activeScratchpadIndex >= 0 && activeScratchpadIndex < scratchpadContents.size()) {
+            scratchpadContents.set(activeScratchpadIndex, editor.getText());
+        }
+        SqlScratchpadState state = new SqlScratchpadState();
+        state.titles.addAll(scratchpadTitles);
+        state.contents.addAll(scratchpadContents);
+        state.activeIndex = activeScratchpadIndex;
+        Object maxSel = maxRowsDropdown != null ? maxRowsDropdown.getSelectedItem() : null;
+        state.maxRowsSelection = maxSel != null ? maxSel.toString() : null;
+        state.caretPosition = editor != null ? editor.getCaretPosition() : 0;
+        return state;
+    }
+
+    public void restoreScratchpadState(SqlScratchpadState state) {
+        if (state == null || state.contents.isEmpty()) return;
+        suppressScratchpadSync = true;
+        try {
+            scratchpadTitles.clear();
+            scratchpadContents.clear();
+            for (int i = 0; i < state.contents.size(); i++) {
+                String title = i < state.titles.size() ? state.titles.get(i) : ("Query " + (i + 1));
+                scratchpadTitles.add(title);
+                scratchpadContents.add(state.contents.get(i) != null ? state.contents.get(i) : "");
+            }
+            activeScratchpadIndex = Math.max(0, Math.min(state.activeIndex, scratchpadContents.size() - 1));
+            String activeText = scratchpadContents.get(activeScratchpadIndex);
+            editor.setText(activeText);
+            int safeCaret = Math.max(0, Math.min(state.caretPosition, activeText.length()));
+            editor.setCaretPosition(safeCaret);
+            if (state.maxRowsSelection != null && maxRowsDropdown != null) {
+                maxRowsDropdown.setSelectedItem(state.maxRowsSelection);
+            }
+            rebuildScratchpadTabBar();
+        } finally {
+            suppressScratchpadSync = false;
+        }
+    }
+
     public void disposeSessionResources() {
         draftSaveTimer.stop();
         closePinnedConnectionQuietly();
