@@ -1,8 +1,26 @@
 # SchemaSync Changelog & Version History
 
-**Current Version:** 2.4.15  
+**Current Version:** 2.4.16  
 **Author:** NSENGIYUMVA Christophe  
 *Copyright © 2026 NSENGIYUMVA Christophe. All rights reserved.*
+
+---
+
+## [v2.4.16] - 2026-12-03
+### Fixed Infinite Loading Hang in Cascade Update Studio, Schema Pruning & Non-Blocking Background Trace
+
+#### 🚀 Critical Performance & Stability Fix: Cascade Update Trace Engine (`DatabaseManager`)
+* **Eliminated Parent-Lookup Graph Explosion:** Previously, clicking **OK** on a single selected row (e.g., 1 client in `ad_cli`) walked **up** to shared parent lookup tables (such as branch/agency, country, or language tables) and recursively fanned out into **all sibling records across the entire database** up to depth 10—causing an indefinite hang on large production databases. Cascade tracing now strictly propagates **downstream** through child foreign keys referencing the target row(s), never pulling in unrelated sibling rows via shared parent lookups.
+* **Schema-Level Branch Pruning (`branchHasMatchingUpdate`):** Before executing any `SELECT * FROM <child>` query, the engine checks at the schema metadata level whether the child table—or any downstream descendant within `MAX_DEPTH`—contains at least one column matching the requested update(s). Giant unrelated audit, history, or transaction tables (e.g., `ad_his`, `audit_log`) are skipped instantly without loading a single row.
+* **Per-Trace Metadata Cache (`CascadeTraceContext`):** Caches `getExportedForeignKeys`, `getDetailedColumns`, `getPrimaryKeys`, and `getColumnNames` once per distinct table during a trace, eliminating hundreds of redundant JDBC `DatabaseMetaData` round-trips.
+* **Bounded Safety Limits & Cooperative Cancellation:** Added hard safety guardrails (`MAX_DEPTH = 4`, `MAX_ROWS_PER_QUERY = 500`, `MAX_TOTAL_NODES = 1500`) with a clear truncation notice when a huge dataset hits the cap, plus instant `AtomicBoolean` cancellation support.
+
+#### ⚡ Non-Blocking UI & Instant Single-Row Mode (`BrowseTabPanel`, `CascadeUpdateDialog`)
+* **Background `SwingWorker` Tracing with Cancel Button:** `CascadeUpdateDialog` now opens immediately instead of freezing the UI thread, displaying a live progress banner with a **`✕ Cancel Trace`** button while tracing runs asynchronously in the background.
+* **Single-Table / Selected-Row-Only Toggle:** Added a **`Trace linked child tables via foreign keys`** checkbox in both the **`⚡ Configure Multi-Table Cascade Update`** dialog and the Studio toolbar. Unchecking it bypasses all foreign-key queries for an instant update targeting only the selected row(s) in the active table.
+
+#### ✅ Automated Test Coverage (`CascadeUpdateTest`)
+* Added `testCascadeUpdateDoesNotFanOutToParentLookupSiblingsOrUnrelatedTables` verifying 100 sibling rows under a shared parent lookup table (`ad_agc`), schema-level pruning of unrelated child tables (`ad_his`), and single-table mode (`traceForeignKeys = false`).
 
 ---
 

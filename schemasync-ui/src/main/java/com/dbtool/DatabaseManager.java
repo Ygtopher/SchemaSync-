@@ -1736,6 +1736,51 @@ public class DatabaseManager {
         public List<PreparedUpdate> executableUpdates = new ArrayList<>();
         public String fullScript = "";
         public boolean isKeyCascade = false;
+        public boolean truncated = false;
+        public String truncationReason = null;
+        public boolean cancelled = false;
+    }
+
+    private class CascadeTraceContext {
+        static final int MAX_DEPTH = 4;
+        static final int MAX_TOTAL_NODES = 1500;
+        static final int MAX_ROWS_PER_QUERY = 500;
+
+        final Map<String, List<ExportedForeignKey>> exportedFksCache = new HashMap<>();
+        final Map<String, Map<String, ColumnDefinition>> colDefMapCache = new HashMap<>();
+        final Map<String, List<String>> primaryKeysCache = new HashMap<>();
+        final Map<String, List<String>> columnNamesCache = new HashMap<>();
+        final Map<String, Boolean> branchHasMatchCache = new HashMap<>();
+        final java.util.concurrent.atomic.AtomicBoolean cancelFlag;
+        int discoveredNodes = 0;
+
+        CascadeTraceContext(java.util.concurrent.atomic.AtomicBoolean cancelFlag) {
+            this.cancelFlag = cancelFlag;
+        }
+
+        boolean isCancelled() {
+            return cancelFlag != null && cancelFlag.get();
+        }
+
+        List<ExportedForeignKey> getExportedFks(String table) {
+            if (table == null) return Collections.emptyList();
+            return exportedFksCache.computeIfAbsent(table.toLowerCase(), k -> getExportedForeignKeys(table));
+        }
+
+        Map<String, ColumnDefinition> getColDefs(String table) {
+            if (table == null) return Collections.emptyMap();
+            return colDefMapCache.computeIfAbsent(table.toLowerCase(), k -> getColumnDefinitionMap(table));
+        }
+
+        List<String> getPks(String table) {
+            if (table == null) return Collections.emptyList();
+            return primaryKeysCache.computeIfAbsent(table.toLowerCase(), k -> getPrimaryKeys(table));
+        }
+
+        List<String> getCols(String table) {
+            if (table == null) return Collections.emptyList();
+            return columnNamesCache.computeIfAbsent(table.toLowerCase(), k -> getColumnNames(table));
+        }
     }
 
     public List<ExportedForeignKey> getExportedForeignKeys(String parentTable) {
@@ -2087,7 +2132,7 @@ public class DatabaseManager {
     public CascadeUpdatePlan buildCascadeUpdatePlan(String rootTable,
                                                     List<Map<String, Object>> targetRows,
                                                     Map<String, Object> fieldUpdates) {
-        return buildCascadeUpdatePlan(rootTable, targetRows, fieldUpdates, null, null, null);
+        return buildCascadeUpdatePlan(rootTable, targetRows, fieldUpdates, null, null, null, true, null);
     }
 
     public CascadeUpdatePlan buildCascadeUpdatePlan(String rootTable,
@@ -2096,6 +2141,17 @@ public class DatabaseManager {
                                                     Map<String, String> tableColumnOverrides,
                                                     Map<String, Object> tableValueOverrides,
                                                     Set<String> excludedTables) {
+        return buildCascadeUpdatePlan(rootTable, targetRows, fieldUpdates, tableColumnOverrides, tableValueOverrides, excludedTables, true, null);
+    }
+
+    public CascadeUpdatePlan buildCascadeUpdatePlan(String rootTable,
+                                                    List<Map<String, Object>> targetRows,
+                                                    Map<String, Object> fieldUpdates,
+                                                    Map<String, String> tableColumnOverrides,
+                                                    Map<String, Object> tableValueOverrides,
+                                                    Set<String> excludedTables,
+                                                    boolean traceForeignKeys,
+                                                    java.util.concurrent.atomic.AtomicBoolean cancelFlag) {
         CascadeUpdatePlan plan = new CascadeUpdatePlan();
         plan.rootTable = rootTable;
         if (connection == null || rootTable == null || targetRows == null || targetRows.isEmpty()
@@ -2103,11 +2159,13 @@ public class DatabaseManager {
             return plan;
         }
 
+        CascadeTraceContext ctx = new CascadeTraceContext(cancelFlag);
+
         plan.rootTargetRows.addAll(targetRows);
         plan.fieldUpdates.putAll(fieldUpdates);
 
         // Detect if key cascade (updating PK)
-        List<String> rootPks = getPrimaryKeys(rootTable);
+        List<String> rootPks = ctx.getPks(rootTable);
         for (String pk : rootPks) {
             for (String updatedCol : fieldUpdates.keySet()) {
                 if (pk.equalsIgnoreCase(updatedCol)) {
@@ -2121,7 +2179,7 @@ public class DatabaseManager {
         // Initialize root mapping (supports single or multiple column updates)
         String rootUpdateCol = fieldUpdates.keySet().iterator().next();
         Object rootNewVal = fieldUpdates.get(rootUpdateCol);
-        List<String> rootCols = getColumnNames(rootTable);
+        List<String> rootCols = ctx.getCols(rootTable);
         CascadeUpdateTableMapping rootMapping = new CascadeUpdateTableMapping(
                 rootTable,
                 "🎯 Root Target Table",
@@ -2137,6 +2195,10 @@ public class DatabaseManager {
         Set<String> visitedRows = new HashSet<>();
 
         for (Map<String, Object> targetRow : targetRows) {
+            if (ctx.isCancelled()) {
+                plan.cancelled = true;
+                break;
+            }
             CascadeUpdateRowNode rootNode = new CascadeUpdateRowNode();
             rootNode.tableName = rootTable;
             rootNode.allRowValues.putAll(targetRow);
@@ -2168,16 +2230,61 @@ public class DatabaseManager {
             String fingerprint = rootTable + "::" + rootNode.keyValues.toString();
             visitedRows.add(fingerprint);
             plan.rootNodes.add(rootNode);
+            ctx.discoveredNodes++;
 
-            // Recursively trace referencing child rows
-            inspectChildUpdateDependencies(rootNode, visitedRows, 1, plan, tableColumnOverrides, tableValueOverrides, excludedTables);
-
-            // Also inspect parent tables if this root table points to other tables
-            inspectParentUpdateDependencies(rootNode, visitedRows, 1, plan, tableColumnOverrides, tableValueOverrides, excludedTables);
+            // Trace downstream referencing child rows only (never fan out via parent lookup tables to unrelated siblings)
+            if (traceForeignKeys) {
+                inspectChildUpdateDependencies(rootNode, visitedRows, 1, plan, tableColumnOverrides, tableValueOverrides, excludedTables, ctx);
+            }
         }
 
-        regenerateCascadeUpdateScript(plan);
+        regenerateCascadeUpdateScript(plan, ctx.colDefMapCache);
         return plan;
+    }
+
+    /**
+     * Fast schema-only check: determines whether {@code tableName} or any downstream child table
+     * (within {@link CascadeTraceContext#MAX_DEPTH}) contains at least one column matching {@code plan.fieldUpdates}.
+     * Avoids executing expensive SELECT queries against giant audit/log/history tables that have no matching columns.
+     */
+    private boolean branchHasMatchingUpdate(String tableName,
+                                            ExportedForeignKey incomingFk,
+                                            int depth,
+                                            CascadeUpdatePlan plan,
+                                            Map<String, String> tableColumnOverrides,
+                                            Map<String, Object> tableValueOverrides,
+                                            Set<String> activePath,
+                                            CascadeTraceContext ctx) {
+        if (tableName == null || depth > CascadeTraceContext.MAX_DEPTH) return false;
+        String lower = tableName.toLowerCase();
+        String cacheKey = lower + "@" + (incomingFk != null && incomingFk.fkName != null ? incomingFk.fkName : "");
+        Boolean cached = ctx.branchHasMatchCache.get(cacheKey);
+        if (cached != null) return cached;
+
+        if (!activePath.add(lower)) return false;
+        try {
+            List<String> cols = ctx.getCols(tableName);
+            Map<String, Object> directMatches = resolveChildColumnUpdates(
+                    tableName, cols, incomingFk, plan, tableColumnOverrides, tableValueOverrides);
+            if (!directMatches.isEmpty()) {
+                ctx.branchHasMatchCache.put(cacheKey, true);
+                return true;
+            }
+            if (depth < CascadeTraceContext.MAX_DEPTH) {
+                for (ExportedForeignKey childFk : ctx.getExportedFks(tableName)) {
+                    if (ctx.isCancelled()) break;
+                    if (branchHasMatchingUpdate(childFk.childTable, childFk, depth + 1, plan,
+                            tableColumnOverrides, tableValueOverrides, activePath, ctx)) {
+                        ctx.branchHasMatchCache.put(cacheKey, true);
+                        return true;
+                    }
+                }
+            }
+            ctx.branchHasMatchCache.put(cacheKey, false);
+            return false;
+        } finally {
+            activePath.remove(lower);
+        }
     }
 
     private void inspectChildUpdateDependencies(CascadeUpdateRowNode parentNode,
@@ -2186,14 +2293,39 @@ public class DatabaseManager {
                                                 CascadeUpdatePlan plan,
                                                 Map<String, String> tableColumnOverrides,
                                                 Map<String, Object> tableValueOverrides,
-                                                Set<String> excludedTables) {
-        if (depth > 10) return; // Prevent infinite recursion on cyclic foreign keys
+                                                Set<String> excludedTables,
+                                                CascadeTraceContext ctx) {
+        if (depth > CascadeTraceContext.MAX_DEPTH) return;
+        if (ctx.isCancelled()) {
+            plan.cancelled = true;
+            return;
+        }
+        if (ctx.discoveredNodes >= CascadeTraceContext.MAX_TOTAL_NODES) {
+            plan.truncated = true;
+            plan.truncationReason = "Reached safety limit of " + CascadeTraceContext.MAX_TOTAL_NODES + " linked records.";
+            return;
+        }
 
-        List<ExportedForeignKey> exportedFks = getExportedForeignKeys(parentNode.tableName);
+        List<ExportedForeignKey> exportedFks = ctx.getExportedFks(parentNode.tableName);
 
         for (ExportedForeignKey efk : exportedFks) {
+            if (ctx.isCancelled()) {
+                plan.cancelled = true;
+                return;
+            }
+            if (ctx.discoveredNodes >= CascadeTraceContext.MAX_TOTAL_NODES) {
+                plan.truncated = true;
+                plan.truncationReason = "Reached safety limit of " + CascadeTraceContext.MAX_TOTAL_NODES + " linked records.";
+                return;
+            }
+
             String childTable = efk.childTable;
             boolean isExcluded = (excludedTables != null && excludedTables.contains(childTable));
+
+            // Schema-level pruning: skip querying tables whose entire FK branch has no matching columns to update
+            if (!branchHasMatchingUpdate(childTable, efk, depth, plan, tableColumnOverrides, tableValueOverrides, new HashSet<>(), ctx)) {
+                continue;
+            }
 
             // Match parent values with parent columns
             List<Object> matchParams = new ArrayList<>();
@@ -2204,14 +2336,7 @@ public class DatabaseManager {
                 String parentCol = efk.parentColumns.get(i);
                 String childCol = efk.childColumns.get(i);
 
-                Object parentVal = null;
-                for (Map.Entry<String, Object> e : parentNode.allRowValues.entrySet()) {
-                    String clean = e.getKey().contains(".") ? e.getKey().split("\\.", 2)[1] : e.getKey();
-                    if (clean.equalsIgnoreCase(parentCol)) {
-                        parentVal = e.getValue();
-                        break;
-                    }
-                }
+                Object parentVal = findRowValueIgnoreCase(parentNode.allRowValues, parentCol);
                 if (parentVal == null) {
                     matchable = false;
                     break;
@@ -2224,8 +2349,19 @@ public class DatabaseManager {
             if (!matchable || matchParams.isEmpty()) continue;
 
             String query = "SELECT * FROM " + quoteTableName(childTable) + " WHERE " + where.toString();
-            Map<String, ColumnDefinition> childColDefMap = getColumnDefinitionMap(childTable);
+            Map<String, ColumnDefinition> childColDefMap = ctx.getColDefs(childTable);
+            List<String> childPks = ctx.getPks(childTable);
+            List<String> childColNames = ctx.getCols(childTable);
+
+            // Determine target columns and new values for this child table (supports multi-column cascade)
+            Map<String, Object> resolvedChildUpdates = resolveChildColumnUpdates(
+                    childTable, childColNames, efk, plan, tableColumnOverrides, tableValueOverrides);
+            String targetCol = resolvedChildUpdates.isEmpty() ? null : resolvedChildUpdates.keySet().iterator().next();
+            Object childNewVal = targetCol != null ? resolvedChildUpdates.get(targetCol) : null;
+
             try (PreparedStatement pstmt = connection.prepareStatement(query)) {
+                int remainingBudget = Math.max(1, CascadeTraceContext.MAX_TOTAL_NODES - ctx.discoveredNodes);
+                pstmt.setMaxRows(Math.min(CascadeTraceContext.MAX_ROWS_PER_QUERY, remainingBudget));
                 for (int p = 0; p < matchParams.size(); p++) {
                     String fkCol = p < efk.childColumns.size() ? efk.childColumns.get(p) : null;
                     ColumnDefinition cd = fkCol != null ? childColDefMap.get(fkCol.toLowerCase()) : null;
@@ -2234,32 +2370,38 @@ public class DatabaseManager {
                 try (ResultSet rs = pstmt.executeQuery()) {
                     ResultSetMetaData md = rs.getMetaData();
                     int colCount = md.getColumnCount();
-                    List<String> childPks = getPrimaryKeys(childTable);
-                    List<String> childColNames = getColumnNames(childTable);
-
-                    // Determine target columns and new values for this child table (supports multi-column cascade)
-                    Map<String, Object> resolvedChildUpdates = resolveChildColumnUpdates(
-                            childTable, childColNames, efk, plan, tableColumnOverrides, tableValueOverrides);
-                    String targetCol = resolvedChildUpdates.isEmpty() ? null : resolvedChildUpdates.keySet().iterator().next();
-                    Object childNewVal = targetCol != null ? resolvedChildUpdates.get(targetCol) : null;
-
-                    // Ensure table mapping exists
-                    CascadeUpdateTableMapping mapping = plan.tableMappings.computeIfAbsent(childTable, tbl -> {
-                        String rel = "🔗 " + childTable + "(" + String.join(", ", efk.childColumns) + ") ➔ "
-                                + parentNode.tableName + "(" + String.join(", ", efk.parentColumns) + ")";
-                        CascadeUpdateTableMapping m = new CascadeUpdateTableMapping(tbl, rel, targetCol, childNewVal, childColNames);
-                        m.columnUpdates.clear();
-                        m.columnUpdates.putAll(resolvedChildUpdates);
-                        if (isExcluded) {
-                            m.isIncluded = false;
-                        }
-                        return m;
-                    });
-                    if (isExcluded) {
-                        mapping.isIncluded = false;
-                    }
+                    boolean foundAnyRow = false;
 
                     while (rs.next()) {
+                        if (ctx.isCancelled()) {
+                            plan.cancelled = true;
+                            return;
+                        }
+                        if (ctx.discoveredNodes >= CascadeTraceContext.MAX_TOTAL_NODES) {
+                            plan.truncated = true;
+                            plan.truncationReason = "Reached safety limit of " + CascadeTraceContext.MAX_TOTAL_NODES + " linked records.";
+                            return;
+                        }
+
+                        if (!foundAnyRow) {
+                            foundAnyRow = true;
+                            // Ensure table mapping exists only when at least one linked child row matches
+                            CascadeUpdateTableMapping mapping = plan.tableMappings.computeIfAbsent(childTable, tbl -> {
+                                String rel = "🔗 " + childTable + "(" + String.join(", ", efk.childColumns) + ") ➔ "
+                                        + parentNode.tableName + "(" + String.join(", ", efk.parentColumns) + ")";
+                                CascadeUpdateTableMapping m = new CascadeUpdateTableMapping(tbl, rel, targetCol, childNewVal, childColNames);
+                                m.columnUpdates.clear();
+                                m.columnUpdates.putAll(resolvedChildUpdates);
+                                if (isExcluded) {
+                                    m.isIncluded = false;
+                                }
+                                return m;
+                            });
+                            if (isExcluded) {
+                                mapping.isIncluded = false;
+                            }
+                        }
+
                         CascadeUpdateRowNode childNode = new CascadeUpdateRowNode();
                         childNode.tableName = childTable;
                         childNode.depth = depth;
@@ -2300,110 +2442,14 @@ public class DatabaseManager {
                         if (!visitedRows.contains(fingerprint)) {
                             visitedRows.add(fingerprint);
                             parentNode.children.add(childNode);
-                            inspectChildUpdateDependencies(childNode, visitedRows, depth + 1, plan, tableColumnOverrides, tableValueOverrides, excludedTables);
+                            ctx.discoveredNodes++;
+                            inspectChildUpdateDependencies(childNode, visitedRows, depth + 1, plan, tableColumnOverrides, tableValueOverrides, excludedTables, ctx);
                         }
                     }
                 }
             } catch (Exception ex) {
                 // Skip gracefully if table query fails
             }
-        }
-    }
-
-    private void inspectParentUpdateDependencies(CascadeUpdateRowNode rootNode,
-                                                 Set<String> visitedRows,
-                                                 int depth,
-                                                 CascadeUpdatePlan plan,
-                                                 Map<String, String> tableColumnOverrides,
-                                                 Map<String, Object> tableValueOverrides,
-                                                 Set<String> excludedTables) {
-        if (depth > 2) return; // Only traverse immediate parents and their children
-        Map<String, String[]> parentFks = getForeignKeys(rootNode.tableName);
-        if (parentFks == null || parentFks.isEmpty()) return;
-
-        for (Map.Entry<String, String[]> entry : parentFks.entrySet()) {
-            String childCol = entry.getKey();
-            String[] targetInfo = entry.getValue();
-            if (targetInfo == null || targetInfo.length < 2) continue;
-            String parentTable = targetInfo[0];
-            String parentPkCol = targetInfo[1];
-            boolean isExcluded = (excludedTables != null && excludedTables.contains(parentTable));
-
-            Object linkVal = findRowValueIgnoreCase(rootNode.allRowValues, childCol);
-            if (linkVal == null) continue;
-
-            String query = "SELECT * FROM " + quoteTableName(parentTable) + " WHERE " + quoteColumnName(parentPkCol) + " = ?";
-            Map<String, ColumnDefinition> parentColDefMap = getColumnDefinitionMap(parentTable);
-            try (PreparedStatement pstmt = connection.prepareStatement(query)) {
-                ColumnDefinition cd = parentPkCol != null ? parentColDefMap.get(parentPkCol.toLowerCase()) : null;
-                bindTypedParameter(pstmt, 1, linkVal, cd);
-                try (ResultSet rs = pstmt.executeQuery()) {
-                    ResultSetMetaData md = rs.getMetaData();
-                    int colCount = md.getColumnCount();
-                    List<String> parentPks = getPrimaryKeys(parentTable);
-                    List<String> parentCols = getColumnNames(parentTable);
-
-                    Map<String, Object> resolvedParentUpdates = resolveChildColumnUpdates(
-                            parentTable, parentCols, null, plan, tableColumnOverrides, tableValueOverrides);
-                    String targetCol = resolvedParentUpdates.isEmpty() ? null : resolvedParentUpdates.keySet().iterator().next();
-                    Object parentNewVal = targetCol != null ? resolvedParentUpdates.get(targetCol) : null;
-
-                    CascadeUpdateTableMapping mapping = plan.tableMappings.computeIfAbsent(parentTable, tbl -> {
-                        String rel = "⬆ Parent table referenced by " + rootNode.tableName + "." + childCol + " ➔ " + parentTable + "." + parentPkCol;
-                        CascadeUpdateTableMapping m = new CascadeUpdateTableMapping(tbl, rel, targetCol, parentNewVal, parentCols);
-                        m.columnUpdates.clear();
-                        m.columnUpdates.putAll(resolvedParentUpdates);
-                        if (isExcluded) {
-                            m.isIncluded = false;
-                        }
-                        return m;
-                    });
-                    if (isExcluded) {
-                        mapping.isIncluded = false;
-                    }
-
-                    while (rs.next()) {
-                        CascadeUpdateRowNode parentNode = new CascadeUpdateRowNode();
-                        parentNode.tableName = parentTable;
-                        parentNode.depth = depth;
-                        parentNode.relationReason = "Referenced parent table via " + rootNode.tableName + "." + childCol + " ➔ " + parentTable + "." + parentPkCol;
-
-                        for (int c = 1; c <= colCount; c++) {
-                            parentNode.allRowValues.put(md.getColumnName(c), rs.getObject(c));
-                        }
-                        if (!parentPks.isEmpty()) {
-                            for (String pk : parentPks) {
-                                for (Map.Entry<String, Object> e : parentNode.allRowValues.entrySet()) {
-                                    if (e.getKey().equalsIgnoreCase(pk)) {
-                                        parentNode.keyValues.put(pk, e.getValue());
-                                        break;
-                                    }
-                                }
-                            }
-                        }
-                        if (parentNode.keyValues.isEmpty()) {
-                            parentNode.keyValues.putAll(parentNode.allRowValues);
-                        }
-
-                        if (!resolvedParentUpdates.isEmpty()) {
-                            for (Map.Entry<String, Object> cu : resolvedParentUpdates.entrySet()) {
-                                parentNode.columnUpdates.put(cu.getKey(), cu.getValue());
-                                parentNode.oldValues.put(cu.getKey(), findRowValueIgnoreCase(parentNode.allRowValues, cu.getKey()));
-                            }
-                            parentNode.updateColumn = targetCol;
-                            parentNode.oldValue = findRowValueIgnoreCase(parentNode.allRowValues, targetCol);
-                            parentNode.newValue = parentNewVal;
-                        }
-
-                        String fingerprint = parentTable + "::" + parentNode.keyValues.toString();
-                        if (!visitedRows.contains(fingerprint)) {
-                            visitedRows.add(fingerprint);
-                            rootNode.children.add(parentNode);
-                            inspectChildUpdateDependencies(parentNode, visitedRows, depth + 1, plan, tableColumnOverrides, tableValueOverrides, excludedTables);
-                        }
-                    }
-                }
-            } catch (Exception ignored) {}
         }
     }
 
@@ -2502,6 +2548,11 @@ public class DatabaseManager {
     }
 
     public void regenerateCascadeUpdateScript(CascadeUpdatePlan plan) {
+        regenerateCascadeUpdateScript(plan, null);
+    }
+
+    private void regenerateCascadeUpdateScript(CascadeUpdatePlan plan,
+                                               Map<String, Map<String, ColumnDefinition>> preloadedColDefs) {
         plan.executableUpdates.clear();
         plan.tableCounts.clear();
 
@@ -2577,12 +2628,14 @@ public class DatabaseManager {
             script.append("BEGIN TRANSACTION;\n\n");
         }
 
-        Map<String, Map<String, ColumnDefinition>> tableColDefsCache = new HashMap<>();
+        Map<String, Map<String, ColumnDefinition>> tableColDefsCache = preloadedColDefs != null
+                ? preloadedColDefs
+                : new HashMap<>();
 
         int step = 1;
         for (CascadeUpdateRowNode node : activeNodes) {
             Map<String, ColumnDefinition> colDefMap = tableColDefsCache.computeIfAbsent(
-                    node.tableName, this::getColumnDefinitionMap);
+                    node.tableName.toLowerCase(), k -> getColumnDefinitionMap(node.tableName));
 
             StringBuilder sql = new StringBuilder("UPDATE ").append(quoteTableName(node.tableName)).append(" SET ");
             StringBuilder preview = new StringBuilder("UPDATE ").append(quoteTableName(node.tableName)).append(" SET ");

@@ -514,4 +514,104 @@ public class CascadeUpdateTest {
             }
         }
     }
+
+    @Test
+    void testCascadeUpdateDoesNotFanOutToParentLookupSiblingsOrUnrelatedTables() throws Exception {
+        DatabaseManager pgDb = new DatabaseManager();
+        try (Connection h2Conn = DriverManager.getConnection(
+                "jdbc:h2:mem:test_pg_no_explosion_" + System.nanoTime() + ";MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE")) {
+            pgDb.connection = h2Conn;
+
+            try (Statement st = h2Conn.createStatement()) {
+                // Shared parent lookup table (e.g. agency/branch)
+                st.execute("CREATE TABLE ad_agc (" +
+                        "id_ag INTEGER PRIMARY KEY, " +
+                        "n_agence INTEGER" +
+                        ")");
+                st.execute("INSERT INTO ad_agc (id_ag, n_agence) VALUES (1, 10)");
+
+                // Client table with 100 sibling clients referencing the same agency
+                st.execute("CREATE TABLE ad_cli (" +
+                        "id_client INTEGER PRIMARY KEY, " +
+                        "id_ag INTEGER REFERENCES ad_agc(id_ag), " +
+                        "n_guichet INTEGER, " +
+                        "n_agence INTEGER" +
+                        ")");
+                for (int i = 1; i <= 100; i++) {
+                    st.execute("INSERT INTO ad_cli (id_client, id_ag, n_guichet, n_agence) VALUES (" + i + ", 1, 5, 10)");
+                }
+
+                // Relevant child table with matching columns
+                st.execute("CREATE TABLE ad_cpt (" +
+                        "id_cpt INTEGER PRIMARY KEY, " +
+                        "id_client INTEGER REFERENCES ad_cli(id_client), " +
+                        "n_guichet INTEGER, " +
+                        "n_agence INTEGER" +
+                        ")");
+                st.execute("INSERT INTO ad_cpt (id_cpt, id_client, n_guichet, n_agence) VALUES (1001, 1, 5, 10)");
+
+                // Unrelated child table (no matching columns) - should be pruned without loading rows
+                st.execute("CREATE TABLE ad_his (" +
+                        "id_his INTEGER PRIMARY KEY, " +
+                        "id_client INTEGER REFERENCES ad_cli(id_client), " +
+                        "montant NUMERIC(12,2)" +
+                        ")");
+                st.execute("INSERT INTO ad_his (id_his, id_client, montant) VALUES (9001, 1, 500.00)");
+            }
+
+            Map<String, Object> targetRow = new LinkedHashMap<>();
+            targetRow.put("id_client", 1);
+            targetRow.put("id_ag", 1);
+            targetRow.put("n_guichet", 5);
+            targetRow.put("n_agence", 10);
+
+            Map<String, Object> fieldUpdates = new LinkedHashMap<>();
+            fieldUpdates.put("n_guichet", "17");
+            fieldUpdates.put("n_agence", "16");
+
+            DatabaseManager.CascadeUpdatePlan plan = pgDb.buildCascadeUpdatePlan(
+                    "ad_cli",
+                    Collections.singletonList(targetRow),
+                    fieldUpdates
+            );
+
+            assertEquals(2, plan.totalRows, "Must update ONLY the 1 target client + its 1 linked account (no parent/sibling explosion!)");
+            assertFalse(plan.tableMappings.containsKey("ad_agc"), "Must not pull shared parent lookup table into cascade");
+            assertFalse(plan.tableMappings.containsKey("ad_his"), "Must prune child table with no matching columns");
+
+            pgDb.executeCascadeUpdatePlan(plan);
+
+            try (Statement st = h2Conn.createStatement()) {
+                // Only 1 client should have n_guichet = 17, the other 99 siblings stay untouched!
+                try (ResultSet rs = st.executeQuery("SELECT COUNT(*) FROM ad_cli WHERE n_guichet = 17 AND n_agence = 16")) {
+                    assertTrue(rs.next());
+                    assertEquals(1, rs.getInt(1));
+                }
+                // Parent lookup table untouched
+                try (ResultSet rs = st.executeQuery("SELECT n_agence FROM ad_agc WHERE id_ag = 1")) {
+                    assertTrue(rs.next());
+                    assertEquals(10, rs.getInt(1));
+                }
+                // Linked account updated
+                try (ResultSet rs = st.executeQuery("SELECT n_guichet, n_agence FROM ad_cpt WHERE id_cpt = 1001")) {
+                    assertTrue(rs.next());
+                    assertEquals(17, rs.getInt("n_guichet"));
+                    assertEquals(16, rs.getInt("n_agence"));
+                }
+            }
+
+            // Verify single-table mode (traceForeignKeys = false) updates ONLY the selected row
+            DatabaseManager.CascadeUpdatePlan singleRowPlan = pgDb.buildCascadeUpdatePlan(
+                    "ad_cli",
+                    Collections.singletonList(targetRow),
+                    fieldUpdates,
+                    null, null, null,
+                    false,
+                    null
+            );
+            assertEquals(1, singleRowPlan.totalRows, "Single-table mode must target only the selected root row");
+            assertEquals(1, singleRowPlan.tableCounts.size());
+            assertTrue(singleRowPlan.tableCounts.containsKey("ad_cli"));
+        }
+    }
 }

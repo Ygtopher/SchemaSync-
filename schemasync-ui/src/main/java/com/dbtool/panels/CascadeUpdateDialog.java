@@ -45,8 +45,18 @@ public class CascadeUpdateDialog extends JDialog {
     private JTextField filterField;
     private JTextField newValField;
     private JButton addFieldBtn;
+    private JCheckBox traceLinkedCheck;
     private JButton analyzeBtn;
     private JPanel extraFieldsBar;
+
+    // Async progress / status banner
+    private JPanel progressBanner;
+    private JLabel progressLabel;
+    private JProgressBar progressBar;
+    private JButton cancelTraceBtn;
+    private JButton executeBtn;
+    private volatile java.util.concurrent.atomic.AtomicBoolean activeCancelFlag;
+    private volatile SwingWorker<?, ?> activeWorker;
 
     // Header Badges
     private JLabel totalBadge;
@@ -70,6 +80,8 @@ public class CascadeUpdateDialog extends JDialog {
     private List<Map<String, Object>> currentRows;
     private String currentColumn;
     private Object currentNewVal;
+    private boolean traceForeignKeys = true;
+    private boolean autoTraceOnOpen = false;
     private final Map<String, Object> extraFieldUpdates = new LinkedHashMap<>();
 
     public CascadeUpdateDialog(Frame owner, DatabaseManager dbManager, CascadeUpdatePlan initialPlan, Runnable onSuccessCallback) {
@@ -99,16 +111,25 @@ public class CascadeUpdateDialog extends JDialog {
                                Runnable onSuccessCallback) {
         this(owner, dbManager, table, rows,
                 column != null ? buildSingleFieldMap(column, newVal) : Collections.emptyMap(),
+                true,
                 onSuccessCallback);
     }
 
     public CascadeUpdateDialog(Frame owner, DatabaseManager dbManager, String table,
                                List<Map<String, Object>> rows, Map<String, Object> fieldUpdates,
                                Runnable onSuccessCallback) {
+        this(owner, dbManager, table, rows, fieldUpdates, true, onSuccessCallback);
+    }
+
+    public CascadeUpdateDialog(Frame owner, DatabaseManager dbManager, String table,
+                               List<Map<String, Object>> rows, Map<String, Object> fieldUpdates,
+                               boolean traceForeignKeys,
+                               Runnable onSuccessCallback) {
         super(owner, "⚡ Multi-Table Cascade Update & Linked Records Studio", true);
         this.dbManager = dbManager;
         this.currentTable = table;
         this.currentRows = rows != null ? rows : new ArrayList<>();
+        this.traceForeignKeys = traceForeignKeys;
         this.onSuccessCallback = onSuccessCallback;
 
         Map<String, Object> sanitized = new LinkedHashMap<>();
@@ -131,7 +152,7 @@ public class CascadeUpdateDialog extends JDialog {
         }
 
         if (table != null && !this.currentRows.isEmpty() && !sanitized.isEmpty()) {
-            this.plan = dbManager.buildCascadeUpdatePlan(table, this.currentRows, sanitized);
+            this.autoTraceOnOpen = true;
         }
 
         initDialog();
@@ -149,8 +170,25 @@ public class CascadeUpdateDialog extends JDialog {
         setLayout(new BorderLayout());
 
         initComponents();
+        addWindowListener(new java.awt.event.WindowAdapter() {
+            @Override
+            public void windowClosing(java.awt.event.WindowEvent e) {
+                cancelActiveTrace();
+            }
+        });
         if (plan != null) {
             populateUIFromPlan();
+        } else if (autoTraceOnOpen) {
+            SwingUtilities.invokeLater(this::executeAnalysisAndBuildPlan);
+        }
+    }
+
+    private void cancelActiveTrace() {
+        if (activeCancelFlag != null) {
+            activeCancelFlag.set(true);
+        }
+        if (activeWorker != null && !activeWorker.isDone()) {
+            activeWorker.cancel(true);
         }
     }
 
@@ -252,6 +290,11 @@ public class CascadeUpdateDialog extends JDialog {
         addFieldBtn.addActionListener(e -> promptAndAddExtraColumn());
         controlBar.add(addFieldBtn);
 
+        traceLinkedCheck = new JCheckBox("Trace Linked Tables", traceForeignKeys);
+        traceLinkedCheck.setToolTipText("Uncheck to update only the target table row(s) without tracing foreign keys");
+        traceLinkedCheck.addActionListener(e -> executeAnalysisAndBuildPlan());
+        controlBar.add(traceLinkedCheck);
+
         analyzeBtn = new JButton("⚡ Analyze & Trace Linked Records");
         analyzeBtn.setFont(ThemeManager.getUiFont(Font.BOLD, 12));
         analyzeBtn.setBackground(new Color(59, 130, 246));
@@ -266,9 +309,31 @@ public class CascadeUpdateDialog extends JDialog {
         ));
         refreshExtraFieldsBar();
 
+        // Non-blocking progress / truncation banner
+        progressBanner = new JPanel(new BorderLayout(10, 0));
+        progressBanner.setBorder(new EmptyBorder(6, 14, 6, 14));
+        progressBanner.setBackground(ThemeManager.isDarkMode() ? new Color(30, 58, 138) : new Color(219, 234, 254));
+        progressLabel = new JLabel("⏳ Analyzing linked records...");
+        progressLabel.setFont(ThemeManager.getUiFont(Font.BOLD, 12));
+        progressLabel.setForeground(ThemeManager.isDarkMode() ? Color.WHITE : new Color(30, 64, 175));
+        progressBar = new JProgressBar();
+        progressBar.setIndeterminate(true);
+        progressBar.setPreferredSize(new Dimension(140, 14));
+        cancelTraceBtn = new JButton("✕ Cancel Trace");
+        cancelTraceBtn.setFocusPainted(false);
+        cancelTraceBtn.addActionListener(e -> cancelActiveTrace());
+        JPanel progressRight = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
+        progressRight.setOpaque(false);
+        progressRight.add(progressBar);
+        progressRight.add(cancelTraceBtn);
+        progressBanner.add(progressLabel, BorderLayout.CENTER);
+        progressBanner.add(progressRight, BorderLayout.EAST);
+        progressBanner.setVisible(false);
+
         JPanel controlsStack = new JPanel(new BorderLayout());
         controlsStack.add(controlBar, BorderLayout.NORTH);
-        controlsStack.add(extraFieldsBar, BorderLayout.SOUTH);
+        controlsStack.add(extraFieldsBar, BorderLayout.CENTER);
+        controlsStack.add(progressBanner, BorderLayout.SOUTH);
 
         JPanel northContainer = new JPanel(new BorderLayout());
         northContainer.add(headerPanel, BorderLayout.NORTH);
@@ -304,7 +369,7 @@ public class CascadeUpdateDialog extends JDialog {
             }
         });
 
-        JButton executeBtn = new JButton("⚡ Execute Cascade Update (Safe Transaction)");
+        executeBtn = new JButton("⚡ Execute Cascade Update (Safe Transaction)");
         executeBtn.setFont(executeBtn.getFont().deriveFont(Font.BOLD));
         executeBtn.setBackground(new Color(16, 185, 129)); // emerald green
         executeBtn.setForeground(Color.WHITE);
@@ -312,7 +377,10 @@ public class CascadeUpdateDialog extends JDialog {
         executeBtn.addActionListener(e -> executeCascadeUpdate());
 
         JButton cancelBtn = new JButton("Cancel");
-        cancelBtn.addActionListener(e -> dispose());
+        cancelBtn.addActionListener(e -> {
+            cancelActiveTrace();
+            dispose();
+        });
 
         buttonBar.add(copyScriptBtn);
         buttonBar.add(cancelBtn);
@@ -717,86 +785,155 @@ public class CascadeUpdateDialog extends JDialog {
             return;
         }
 
-        setCursor(Cursor.getPredefinedCursor(Cursor.WAIT_CURSOR));
-        try {
-            String filter = filterField.getText().trim();
-            List<Map<String, Object>> targetRows = null;
+        // Cancel any previous in-flight trace before starting a new one
+        cancelActiveTrace();
 
-            boolean isSelectedRowsPlaceholder = filter.matches("^\\d+\\s+selected\\s+record\\(s\\)$");
-            if (isSelectedRowsPlaceholder && currentRows != null && !currentRows.isEmpty()
-                    && currentTable != null && tbl.equalsIgnoreCase(currentTable)) {
-                targetRows = currentRows;
-            } else if (!filter.isEmpty() && !isSelectedRowsPlaceholder) {
-                // User provided an explicit filter or ID condition - query directly from database
-                targetRows = new ArrayList<>();
-                String whereClause = filter;
-                if (whereClause.toLowerCase().startsWith("where ")) {
-                    whereClause = whereClause.substring(6).trim();
-                } else if (whereClause.matches("^\\d+$")) {
-                    List<String> pks = dbManager.getPrimaryKeys(tbl);
-                    if (!pks.isEmpty()) {
-                        whereClause = dbManager.quoteColumnName(pks.get(0)) + " = " + whereClause;
-                    }
-                }
-                String query = "SELECT * FROM " + dbManager.quoteTableName(tbl) + " WHERE " + whereClause;
-                try (java.sql.Statement stmt = dbManager.connection.createStatement()) {
-                    stmt.setMaxRows(1000);
-                    try (java.sql.ResultSet rs = stmt.executeQuery(query)) {
-                        java.sql.ResultSetMetaData md = rs.getMetaData();
-                        int cc = md.getColumnCount();
-                        while (rs.next()) {
-                            Map<String, Object> row = new LinkedHashMap<>();
-                            for (int c = 1; c <= cc; c++) {
-                                row.put(md.getColumnName(c), rs.getObject(c));
-                            }
-                            targetRows.add(row);
-                        }
-                    }
-                }
-            } else if (currentRows != null && !currentRows.isEmpty()) {
-                targetRows = currentRows;
-            } else {
-                // No filter and no current table selection: query all rows from the table (up to 1000)
-                targetRows = new ArrayList<>();
-                String query = "SELECT * FROM " + dbManager.quoteTableName(tbl);
-                try (java.sql.Statement stmt = dbManager.connection.createStatement()) {
-                    stmt.setMaxRows(1000);
-                    try (java.sql.ResultSet rs = stmt.executeQuery(query)) {
-                        java.sql.ResultSetMetaData md = rs.getMetaData();
-                        int cc = md.getColumnCount();
-                        while (rs.next()) {
-                            Map<String, Object> row = new LinkedHashMap<>();
-                            for (int c = 1; c <= cc; c++) {
-                                row.put(md.getColumnName(c), rs.getObject(c));
-                            }
-                            targetRows.add(row);
-                        }
-                    }
-                }
+        final String filter = filterField.getText().trim();
+        final boolean shouldTraceFks = traceLinkedCheck == null || traceLinkedCheck.isSelected();
+        final Map<String, Object> fieldUpdates = new LinkedHashMap<>();
+        fieldUpdates.put(col, newVal);
+        for (Map.Entry<String, Object> extra : extraFieldUpdates.entrySet()) {
+            if (extra.getKey() != null && !extra.getKey().equalsIgnoreCase(col)) {
+                fieldUpdates.put(extra.getKey(), extra.getValue());
             }
-
-            if (targetRows.isEmpty()) {
-                setCursor(Cursor.getDefaultCursor());
-                JOptionPane.showMessageDialog(this, "No records found matching the criteria in " + tbl, "No Records Found", JOptionPane.WARNING_MESSAGE);
-                return;
-            }
-
-            Map<String, Object> fieldUpdates = new LinkedHashMap<>();
-            fieldUpdates.put(col, newVal);
-            for (Map.Entry<String, Object> extra : extraFieldUpdates.entrySet()) {
-                if (extra.getKey() != null && !extra.getKey().equalsIgnoreCase(col)) {
-                    fieldUpdates.put(extra.getKey(), extra.getValue());
-                }
-            }
-
-            this.plan = dbManager.buildCascadeUpdatePlan(tbl, targetRows, fieldUpdates);
-            setCursor(Cursor.getDefaultCursor());
-
-            populateUIFromPlan();
-        } catch (Exception ex) {
-            setCursor(Cursor.getDefaultCursor());
-            JOptionPane.showMessageDialog(this, "Failed to analyze cascade update plan:\n" + ex.getMessage(), "Analysis Error", JOptionPane.ERROR_MESSAGE);
         }
+
+        final java.util.concurrent.atomic.AtomicBoolean cancelFlag = new java.util.concurrent.atomic.AtomicBoolean(false);
+        this.activeCancelFlag = cancelFlag;
+
+        progressBanner.setBackground(ThemeManager.isDarkMode() ? new Color(30, 58, 138) : new Color(219, 234, 254));
+        progressLabel.setForeground(ThemeManager.isDarkMode() ? Color.WHITE : new Color(30, 64, 175));
+        progressLabel.setText(shouldTraceFks
+                ? "⏳ Tracing linked records for '" + tbl + "' (click Cancel Trace to stop)..."
+                : "⏳ Building update plan for '" + tbl + "'...");
+        progressBar.setVisible(true);
+        cancelTraceBtn.setVisible(true);
+        progressBanner.setVisible(true);
+        if (executeBtn != null) executeBtn.setEnabled(false);
+        if (analyzeBtn != null) analyzeBtn.setEnabled(false);
+
+        SwingWorker<CascadeUpdatePlan, Void> worker = new SwingWorker<CascadeUpdatePlan, Void>() {
+            private String warningMessage = null;
+
+            @Override
+            protected CascadeUpdatePlan doInBackground() throws Exception {
+                List<Map<String, Object>> targetRows = null;
+
+                boolean isSelectedRowsPlaceholder = filter.matches("^\\d+\\s+selected\\s+record\\(s\\)$");
+                if (isSelectedRowsPlaceholder && currentRows != null && !currentRows.isEmpty()
+                        && currentTable != null && tbl.equalsIgnoreCase(currentTable)) {
+                    targetRows = currentRows;
+                } else if (!filter.isEmpty() && !isSelectedRowsPlaceholder) {
+                    // User provided an explicit filter or ID condition - query directly from database
+                    targetRows = new ArrayList<>();
+                    String whereClause = filter;
+                    if (whereClause.toLowerCase().startsWith("where ")) {
+                        whereClause = whereClause.substring(6).trim();
+                    } else if (whereClause.matches("^\\d+$")) {
+                        List<String> pks = dbManager.getPrimaryKeys(tbl);
+                        if (!pks.isEmpty()) {
+                            whereClause = dbManager.quoteColumnName(pks.get(0)) + " = " + whereClause;
+                        }
+                    }
+                    String query = "SELECT * FROM " + dbManager.quoteTableName(tbl) + " WHERE " + whereClause;
+                    try (java.sql.Statement stmt = dbManager.connection.createStatement()) {
+                        stmt.setMaxRows(1000);
+                        try (java.sql.ResultSet rs = stmt.executeQuery(query)) {
+                            java.sql.ResultSetMetaData md = rs.getMetaData();
+                            int cc = md.getColumnCount();
+                            while (rs.next() && !cancelFlag.get()) {
+                                Map<String, Object> row = new LinkedHashMap<>();
+                                for (int c = 1; c <= cc; c++) {
+                                    row.put(md.getColumnName(c), rs.getObject(c));
+                                }
+                                targetRows.add(row);
+                            }
+                        }
+                    }
+                } else if (currentRows != null && !currentRows.isEmpty()) {
+                    targetRows = currentRows;
+                } else {
+                    // No filter and no current table selection: query rows from the table (up to 1000)
+                    targetRows = new ArrayList<>();
+                    String query = "SELECT * FROM " + dbManager.quoteTableName(tbl);
+                    try (java.sql.Statement stmt = dbManager.connection.createStatement()) {
+                        stmt.setMaxRows(1000);
+                        try (java.sql.ResultSet rs = stmt.executeQuery(query)) {
+                            java.sql.ResultSetMetaData md = rs.getMetaData();
+                            int cc = md.getColumnCount();
+                            while (rs.next() && !cancelFlag.get()) {
+                                Map<String, Object> row = new LinkedHashMap<>();
+                                for (int c = 1; c <= cc; c++) {
+                                    row.put(md.getColumnName(c), rs.getObject(c));
+                                }
+                                targetRows.add(row);
+                            }
+                        }
+                    }
+                }
+
+                if (targetRows.isEmpty()) {
+                    warningMessage = "No records found matching the criteria in " + tbl;
+                    return null;
+                }
+
+                return dbManager.buildCascadeUpdatePlan(
+                        tbl, targetRows, fieldUpdates, null, null, null, shouldTraceFks, cancelFlag);
+            }
+
+            @Override
+            protected void done() {
+                if (activeCancelFlag != cancelFlag) {
+                    return; // Superseded by a newer analysis request
+                }
+                if (executeBtn != null) executeBtn.setEnabled(true);
+                if (analyzeBtn != null) analyzeBtn.setEnabled(true);
+                progressBar.setVisible(false);
+                cancelTraceBtn.setVisible(false);
+
+                try {
+                    if (isCancelled() && !cancelFlag.get()) {
+                        progressBanner.setVisible(false);
+                        return;
+                    }
+                    CascadeUpdatePlan built = get();
+                    if (warningMessage != null) {
+                        progressBanner.setVisible(false);
+                        JOptionPane.showMessageDialog(CascadeUpdateDialog.this, warningMessage, "No Records Found", JOptionPane.WARNING_MESSAGE);
+                        return;
+                    }
+                    if (built != null) {
+                        CascadeUpdateDialog.this.plan = built;
+                        populateUIFromPlan();
+                        if (built.cancelled) {
+                            progressBanner.setBackground(ThemeManager.isDarkMode() ? new Color(120, 53, 15) : new Color(254, 243, 199));
+                            progressLabel.setForeground(ThemeManager.isDarkMode() ? new Color(253, 224, 71) : new Color(146, 64, 14));
+                            progressLabel.setText("⚠️ Trace was cancelled early. Showing records discovered so far (uncheck 'Trace Linked Tables' for target table only).");
+                            progressBanner.setVisible(true);
+                        } else if (built.truncated) {
+                            progressBanner.setBackground(ThemeManager.isDarkMode() ? new Color(120, 53, 15) : new Color(254, 243, 199));
+                            progressLabel.setForeground(ThemeManager.isDarkMode() ? new Color(253, 224, 71) : new Color(146, 64, 14));
+                            progressLabel.setText("⚠️ " + built.truncationReason + " Review the affected tables before executing.");
+                            progressBanner.setVisible(true);
+                        } else {
+                            progressBanner.setVisible(false);
+                        }
+                    } else {
+                        progressBanner.setVisible(false);
+                    }
+                } catch (java.util.concurrent.CancellationException ce) {
+                    progressBanner.setVisible(false);
+                } catch (Exception ex) {
+                    progressBanner.setVisible(false);
+                    Throwable cause = ex.getCause() != null ? ex.getCause() : ex;
+                    JOptionPane.showMessageDialog(CascadeUpdateDialog.this,
+                            "Failed to analyze cascade update plan:\n" + cause.getMessage(),
+                            "Analysis Error", JOptionPane.ERROR_MESSAGE);
+                }
+            }
+        };
+        this.activeWorker = worker;
+        worker.execute();
     }
 
     private void populateUIFromPlan() {

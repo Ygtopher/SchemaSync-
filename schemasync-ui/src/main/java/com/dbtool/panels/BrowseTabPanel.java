@@ -1295,11 +1295,20 @@ import java.util.List;
             });
         });
 
+        JCheckBox traceLinkedCheck = new JCheckBox("Trace linked child tables via foreign keys (uncheck to update only the selected row(s))", true);
+        traceLinkedCheck.setToolTipText("Uncheck for an instant single-table update on only the selected row(s) with zero foreign-key queries.");
+
         JPanel centerPanel = new JPanel(new BorderLayout(0, 6));
         centerPanel.add(colHeaders, BorderLayout.NORTH);
         centerPanel.add(rowsScroll, BorderLayout.CENTER);
-        JPanel addRowBar = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 4));
-        addRowBar.add(addColBtn);
+        JPanel addRowBar = new JPanel();
+        addRowBar.setLayout(new BoxLayout(addRowBar, BoxLayout.Y_AXIS));
+        JPanel addBtnWrap = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 4));
+        addBtnWrap.add(addColBtn);
+        JPanel checkWrap = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 2));
+        checkWrap.add(traceLinkedCheck);
+        addRowBar.add(addBtnWrap);
+        addRowBar.add(checkWrap);
         centerPanel.add(addRowBar, BorderLayout.SOUTH);
         cfgDialog.add(centerPanel, BorderLayout.CENTER);
 
@@ -1370,13 +1379,18 @@ import java.util.List;
 
         if (!accepted[0] || collectedUpdates.isEmpty()) return;
 
-        setCursor(Cursor.getPredefinedCursor(Cursor.WAIT_CURSOR));
         try {
-            new com.dbtool.panels.CascadeUpdateDialog(mainFrame, mainFrame.getDbManager(), tbl, targetRows, collectedUpdates, this::loadTableData).setVisible(true);
+            new com.dbtool.panels.CascadeUpdateDialog(
+                    mainFrame,
+                    mainFrame.getDbManager(),
+                    tbl,
+                    targetRows,
+                    collectedUpdates,
+                    traceLinkedCheck.isSelected(),
+                    this::loadTableData
+            ).setVisible(true);
         } catch (Exception ex) {
             JOptionPane.showMessageDialog(this, "Failed to launch Cascade Update:\n" + ex.getMessage(), "Error", JOptionPane.ERROR_MESSAGE);
-        } finally {
-            setCursor(Cursor.getDefaultCursor());
         }
     }
 
