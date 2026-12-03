@@ -288,4 +288,149 @@ public class CascadeUpdateTest {
             }
         }
     }
+
+    @Test
+    void testCoerceValueForColumnHandlesStrictPostgresTypes() {
+        DatabaseManager.ColumnDefinition intCol = new DatabaseManager.ColumnDefinition();
+        intCol.name = "n_guichet";
+        intCol.dataType = java.sql.Types.INTEGER;
+        intCol.typeName = "int4";
+
+        Object coercedInt = DatabaseManager.coerceValueForColumn("17", intCol);
+        assertInstanceOf(Integer.class, coercedInt);
+        assertEquals(17, coercedInt);
+        assertNull(DatabaseManager.coerceValueForColumn("", intCol));
+        assertNull(DatabaseManager.coerceValueForColumn("<NULL>", intCol));
+        assertNull(DatabaseManager.coerceValueForColumn("null", intCol));
+
+        DatabaseManager.ColumnDefinition bigIntCol = new DatabaseManager.ColumnDefinition();
+        bigIntCol.name = "id_client";
+        bigIntCol.dataType = java.sql.Types.BIGINT;
+        bigIntCol.typeName = "int8";
+        Object coercedLong = DatabaseManager.coerceValueForColumn("701006142000", bigIntCol);
+        assertInstanceOf(Long.class, coercedLong);
+        assertEquals(701006142000L, coercedLong);
+
+        DatabaseManager.ColumnDefinition numCol = new DatabaseManager.ColumnDefinition();
+        numCol.name = "solde";
+        numCol.dataType = java.sql.Types.NUMERIC;
+        numCol.typeName = "numeric";
+        Object coercedDec = DatabaseManager.coerceValueForColumn("1250.75", numCol);
+        assertInstanceOf(java.math.BigDecimal.class, coercedDec);
+        assertEquals(new java.math.BigDecimal("1250.75"), coercedDec);
+
+        DatabaseManager.ColumnDefinition boolCol = new DatabaseManager.ColumnDefinition();
+        boolCol.name = "actif";
+        boolCol.dataType = java.sql.Types.BOOLEAN;
+        boolCol.typeName = "bool";
+        assertEquals(Boolean.TRUE, DatabaseManager.coerceValueForColumn("true", boolCol));
+        assertEquals(Boolean.TRUE, DatabaseManager.coerceValueForColumn("1", boolCol));
+        assertEquals(Boolean.FALSE, DatabaseManager.coerceValueForColumn("false", boolCol));
+        assertEquals(Boolean.FALSE, DatabaseManager.coerceValueForColumn("0", boolCol));
+
+        DatabaseManager.ColumnDefinition dateCol = new DatabaseManager.ColumnDefinition();
+        dateCol.name = "date_creation";
+        dateCol.dataType = java.sql.Types.DATE;
+        dateCol.typeName = "date";
+        assertEquals(java.sql.Date.valueOf("2026-12-03"), DatabaseManager.coerceValueForColumn("2026-12-03", dateCol));
+
+        DatabaseManager.ColumnDefinition tsCol = new DatabaseManager.ColumnDefinition();
+        tsCol.name = "updated_at";
+        tsCol.dataType = java.sql.Types.TIMESTAMP;
+        tsCol.typeName = "timestamp";
+        assertEquals(java.sql.Timestamp.valueOf("2026-12-03 10:15:30"),
+                DatabaseManager.coerceValueForColumn("2026-12-03T10:15:30", tsCol));
+
+        DatabaseManager.ColumnDefinition uuidCol = new DatabaseManager.ColumnDefinition();
+        uuidCol.name = "ext_uid";
+        uuidCol.dataType = java.sql.Types.OTHER;
+        uuidCol.typeName = "uuid";
+        String uuidStr = "550e8400-e29b-41d4-a716-446655440000";
+        assertEquals(UUID.fromString(uuidStr), DatabaseManager.coerceValueForColumn(uuidStr, uuidCol));
+
+        DatabaseManager.ColumnDefinition textCol = new DatabaseManager.ColumnDefinition();
+        textCol.name = "code_guichet";
+        textCol.dataType = java.sql.Types.VARCHAR;
+        textCol.typeName = "varchar";
+        assertEquals("17", DatabaseManager.coerceValueForColumn("17", textCol));
+        assertEquals("", DatabaseManager.coerceValueForColumn("", textCol));
+        assertNull(DatabaseManager.coerceValueForColumn("<NULL>", textCol));
+    }
+
+    @Test
+    void testCascadeUpdateOnIntegerColumnCoercesStringValuesAndUpdatesLinkedTables() throws Exception {
+        DatabaseManager pgDb = new DatabaseManager();
+        try (Connection h2Conn = DriverManager.getConnection(
+                "jdbc:h2:mem:test_pg_cascade_int_" + System.nanoTime() + ";MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE")) {
+            pgDb.connection = h2Conn;
+
+            try (Statement st = h2Conn.createStatement()) {
+                st.execute("CREATE TABLE ad_cli (" +
+                        "id_client INTEGER PRIMARY KEY, " +
+                        "n_guichet INTEGER" +
+                        ")");
+                st.execute("CREATE TABLE ad_cpt (" +
+                        "id_cpt INTEGER PRIMARY KEY, " +
+                        "id_client INTEGER REFERENCES ad_cli(id_client), " +
+                        "n_guichet INTEGER" +
+                        ")");
+                st.execute("INSERT INTO ad_cli (id_client, n_guichet) VALUES (701006142, NULL)");
+                st.execute("INSERT INTO ad_cpt (id_cpt, id_client, n_guichet) VALUES (1, 701006142, NULL)");
+            }
+
+            // Simulate UI strings coming from JTextField / JTable
+            Map<String, Object> targetRow = new LinkedHashMap<>();
+            targetRow.put("id_client", "701006142");
+            targetRow.put("n_guichet", null);
+
+            Map<String, Object> fieldUpdates = new LinkedHashMap<>();
+            fieldUpdates.put("n_guichet", "17");
+
+            DatabaseManager.CascadeUpdatePlan plan = pgDb.buildCascadeUpdatePlan(
+                    "ad_cli",
+                    Collections.singletonList(targetRow),
+                    fieldUpdates
+            );
+
+            assertEquals(2, plan.totalRows, "Both ad_cli and linked ad_cpt row should be traced");
+            assertEquals(1, plan.tableMappings.get("ad_cpt").affectedRowCount);
+            assertFalse(plan.executableUpdates.isEmpty());
+            for (DatabaseManager.PreparedUpdate pu : plan.executableUpdates) {
+                assertInstanceOf(Integer.class, pu.params.get(0),
+                        "SET parameter for INTEGER column must be coerced to Integer, not String");
+                assertEquals(17, pu.params.get(0));
+            }
+            assertTrue(plan.fullScript.contains("= 17"), "Generated SQL preview should render numeric literal unquoted");
+            assertFalse(plan.fullScript.contains("= '17'"), "Generated SQL preview must not quote integer literals");
+
+            pgDb.executeCascadeUpdatePlan(plan);
+
+            try (Statement st = h2Conn.createStatement()) {
+                try (ResultSet rs = st.executeQuery("SELECT n_guichet FROM ad_cli WHERE id_client = 701006142")) {
+                    assertTrue(rs.next());
+                    assertEquals(17, rs.getInt(1));
+                }
+                try (ResultSet rs = st.executeQuery("SELECT n_guichet FROM ad_cpt WHERE id_cpt = 1")) {
+                    assertTrue(rs.next());
+                    assertEquals(17, rs.getInt(1));
+                }
+            }
+
+            // Also verify setting an integer column back to NULL via empty string / <NULL>
+            Map<String, Object> clearUpdates = new LinkedHashMap<>();
+            clearUpdates.put("n_guichet", "<NULL>");
+            DatabaseManager.CascadeUpdatePlan clearPlan = pgDb.buildCascadeUpdatePlan(
+                    "ad_cli",
+                    Collections.singletonList(targetRow),
+                    clearUpdates
+            );
+            pgDb.executeCascadeUpdatePlan(clearPlan);
+
+            try (Statement st = h2Conn.createStatement();
+                 ResultSet rs = st.executeQuery("SELECT n_guichet FROM ad_cli WHERE id_client = 701006142")) {
+                assertTrue(rs.next());
+                assertNull(rs.getObject(1), "Clearing integer column with <NULL> must persist SQL NULL");
+            }
+        }
+    }
 }

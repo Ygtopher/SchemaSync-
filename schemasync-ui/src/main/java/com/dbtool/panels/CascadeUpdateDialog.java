@@ -166,7 +166,7 @@ public class CascadeUpdateDialog extends JDialog {
         headerPanel.add(badgesPanel, BorderLayout.EAST);
 
         // --- 2. Top Control / Target Bar ---
-        JPanel controlBar = new JPanel(new FlowLayout(FlowLayout.LEFT, 10, 8));
+        JPanel controlBar = new JPanel(new com.dbtool.ui.components.WrapLayout(FlowLayout.LEFT, 10, 6));
         controlBar.setBorder(BorderFactory.createCompoundBorder(
                 BorderFactory.createMatteBorder(0, 0, 1, 0, ThemeManager.isDarkMode() ? new Color(51, 65, 85) : new Color(226, 232, 240)),
                 new EmptyBorder(4, 10, 4, 10)
@@ -195,7 +195,8 @@ public class CascadeUpdateDialog extends JDialog {
 
         controlBar.add(new JLabel("New Value:"));
         newValField = new JTextField(currentNewVal != null ? currentNewVal.toString() : "", 14);
-        newValField.setToolTipText("Proposed new value to cascade across linked tables");
+        newValField.setToolTipText("Proposed new value to cascade across linked tables (press Enter to re-analyze)");
+        newValField.addActionListener(e -> executeAnalysisAndBuildPlan());
         controlBar.add(newValField);
 
         analyzeBtn = new JButton("⚡ Analyze & Trace Linked Records");
@@ -509,7 +510,11 @@ public class CascadeUpdateDialog extends JDialog {
             String filter = filterField.getText().trim();
             List<Map<String, Object>> targetRows = null;
 
-            if (!filter.isEmpty()) {
+            boolean isSelectedRowsPlaceholder = filter.matches("^\\d+\\s+selected\\s+record\\(s\\)$");
+            if (isSelectedRowsPlaceholder && currentRows != null && !currentRows.isEmpty()
+                    && currentTable != null && tbl.equalsIgnoreCase(currentTable)) {
+                targetRows = currentRows;
+            } else if (!filter.isEmpty() && !isSelectedRowsPlaceholder) {
                 // User provided an explicit filter or ID condition - query directly from database
                 targetRows = new ArrayList<>();
                 String whereClause = filter;

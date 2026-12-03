@@ -1625,6 +1625,7 @@ public class DatabaseManager {
         public String tableName;
         public String sql;
         public List<Object> params;
+        public List<ColumnDefinition> paramColumnDefs;
         public String previewSql;
         public String targetColumn;
         public Object oldValue;
@@ -1633,9 +1634,15 @@ public class DatabaseManager {
 
         public PreparedUpdate(String tableName, String sql, List<Object> params, String previewSql,
                               String targetColumn, Object oldValue, Object newValue, String relationReason) {
+            this(tableName, sql, params, null, previewSql, targetColumn, oldValue, newValue, relationReason);
+        }
+
+        public PreparedUpdate(String tableName, String sql, List<Object> params, List<ColumnDefinition> paramColumnDefs,
+                              String previewSql, String targetColumn, Object oldValue, Object newValue, String relationReason) {
             this.tableName = tableName;
             this.sql = sql;
             this.params = params;
+            this.paramColumnDefs = paramColumnDefs;
             this.previewSql = previewSql;
             this.targetColumn = targetColumn;
             this.oldValue = oldValue;
@@ -1971,9 +1978,12 @@ public class DatabaseManager {
             if (!matchable || matchParams.isEmpty()) continue;
 
             String query = "SELECT * FROM " + quoteTableName(efk.childTable) + " WHERE " + where.toString();
+            Map<String, ColumnDefinition> childColDefMap = getColumnDefinitionMap(efk.childTable);
             try (PreparedStatement pstmt = connection.prepareStatement(query)) {
                 for (int p = 0; p < matchParams.size(); p++) {
-                    pstmt.setObject(p + 1, matchParams.get(p));
+                    String fkCol = p < efk.childColumns.size() ? efk.childColumns.get(p) : null;
+                    ColumnDefinition cd = fkCol != null ? childColDefMap.get(fkCol.toLowerCase()) : null;
+                    bindTypedParameter(pstmt, p + 1, matchParams.get(p), cd);
                 }
                 try (ResultSet rs = pstmt.executeQuery()) {
                     ResultSetMetaData md = rs.getMetaData();
@@ -2190,9 +2200,12 @@ public class DatabaseManager {
             if (!matchable || matchParams.isEmpty()) continue;
 
             String query = "SELECT * FROM " + quoteTableName(childTable) + " WHERE " + where.toString();
+            Map<String, ColumnDefinition> childColDefMap = getColumnDefinitionMap(childTable);
             try (PreparedStatement pstmt = connection.prepareStatement(query)) {
                 for (int p = 0; p < matchParams.size(); p++) {
-                    pstmt.setObject(p + 1, matchParams.get(p));
+                    String fkCol = p < efk.childColumns.size() ? efk.childColumns.get(p) : null;
+                    ColumnDefinition cd = fkCol != null ? childColDefMap.get(fkCol.toLowerCase()) : null;
+                    bindTypedParameter(pstmt, p + 1, matchParams.get(p), cd);
                 }
                 try (ResultSet rs = pstmt.executeQuery()) {
                     ResultSetMetaData md = rs.getMetaData();
@@ -2284,12 +2297,14 @@ public class DatabaseManager {
             String parentPkCol = targetInfo[1];
             boolean isExcluded = (excludedTables != null && excludedTables.contains(parentTable));
 
-            Object linkVal = rootNode.allRowValues.get(childCol);
+            Object linkVal = findRowValueIgnoreCase(rootNode.allRowValues, childCol);
             if (linkVal == null) continue;
 
             String query = "SELECT * FROM " + quoteTableName(parentTable) + " WHERE " + quoteColumnName(parentPkCol) + " = ?";
+            Map<String, ColumnDefinition> parentColDefMap = getColumnDefinitionMap(parentTable);
             try (PreparedStatement pstmt = connection.prepareStatement(query)) {
-                pstmt.setObject(1, linkVal);
+                ColumnDefinition cd = parentPkCol != null ? parentColDefMap.get(parentPkCol.toLowerCase()) : null;
+                bindTypedParameter(pstmt, 1, linkVal, cd);
                 try (ResultSet rs = pstmt.executeQuery()) {
                     ResultSetMetaData md = rs.getMetaData();
                     int colCount = md.getColumnCount();
@@ -2409,15 +2424,20 @@ public class DatabaseManager {
         collectAllUpdateNodes(plan.rootNodes, allNodes);
 
         List<CascadeUpdateRowNode> activeNodes = new ArrayList<>();
+        for (CascadeUpdateTableMapping m : plan.tableMappings.values()) {
+            m.affectedRowCount = 0;
+        }
         for (CascadeUpdateRowNode node : allNodes) {
             CascadeUpdateTableMapping mapping = plan.tableMappings.get(node.tableName);
             if (mapping != null && mapping.isIncluded && mapping.targetColumn != null && !mapping.targetColumn.trim().isEmpty()) {
                 node.updateColumn = mapping.targetColumn;
                 node.newValue = mapping.newValue;
-                node.oldValue = node.allRowValues.get(mapping.targetColumn);
+                node.oldValue = findRowValueIgnoreCase(node.allRowValues, mapping.targetColumn);
                 node.isIncluded = true;
                 activeNodes.add(node);
-                plan.tableCounts.put(node.tableName, plan.tableCounts.getOrDefault(node.tableName, 0) + 1);
+                int updatedCount = plan.tableCounts.getOrDefault(node.tableName, 0) + 1;
+                plan.tableCounts.put(node.tableName, updatedCount);
+                mapping.affectedRowCount = updatedCount;
             } else {
                 node.isIncluded = false;
             }
@@ -2449,17 +2469,27 @@ public class DatabaseManager {
             script.append("BEGIN TRANSACTION;\n\n");
         }
 
+        Map<String, Map<String, ColumnDefinition>> tableColDefsCache = new HashMap<>();
+
         int step = 1;
         for (CascadeUpdateRowNode node : activeNodes) {
+            Map<String, ColumnDefinition> colDefMap = tableColDefsCache.computeIfAbsent(
+                    node.tableName, this::getColumnDefinitionMap);
+
             StringBuilder sql = new StringBuilder("UPDATE ").append(quoteTableName(node.tableName)).append(" SET ");
             StringBuilder preview = new StringBuilder("UPDATE ").append(quoteTableName(node.tableName)).append(" SET ");
             List<Object> params = new ArrayList<>();
+            List<ColumnDefinition> paramColDefs = new ArrayList<>();
+
+            ColumnDefinition updateColDef = node.updateColumn != null ? colDefMap.get(node.updateColumn.toLowerCase()) : null;
+            Object typedNewVal = coerceValueForColumn(node.newValue, updateColDef);
 
             sql.append(quoteColumnName(node.updateColumn)).append(" = ? WHERE ");
             preview.append(quoteColumnName(node.updateColumn)).append(" = ");
-            appendFormattedSqlLiteral(preview, node.newValue);
+            appendFormattedSqlLiteral(preview, typedNewVal);
             preview.append(" WHERE ");
-            params.add(node.newValue);
+            params.add(typedNewVal);
+            paramColDefs.add(updateColDef);
 
             boolean first = true;
             for (Map.Entry<String, Object> entry : node.keyValues.entrySet()) {
@@ -2471,13 +2501,15 @@ public class DatabaseManager {
                 sql.append(quoteColumnName(entry.getKey()));
                 preview.append(quoteColumnName(entry.getKey()));
 
-                Object val = entry.getValue();
+                ColumnDefinition keyColDef = colDefMap.get(entry.getKey().toLowerCase());
+                Object val = coerceValueForColumn(entry.getValue(), keyColDef);
                 if (val == null) {
                     sql.append(" IS NULL");
                     preview.append(" IS NULL");
                 } else {
                     sql.append(" = ?");
                     params.add(val);
+                    paramColDefs.add(keyColDef);
                     preview.append(" = ");
                     appendFormattedSqlLiteral(preview, val);
                 }
@@ -2487,7 +2519,7 @@ public class DatabaseManager {
 
             script.append("-- Step ").append(step++).append(": [").append(node.tableName).append("] ")
                   .append(node.updateColumn).append(" ('").append(node.oldValue != null ? node.oldValue : "<NULL>")
-                  .append("' ➔ '").append(node.newValue != null ? node.newValue : "<NULL>").append("')\n");
+                  .append("' ➔ '").append(typedNewVal != null ? typedNewVal : "<NULL>").append("')\n");
             script.append("-- ").append(node.relationReason).append("\n");
             script.append(preview.toString()).append("\n\n");
 
@@ -2495,10 +2527,11 @@ public class DatabaseManager {
                     node.tableName,
                     sql.toString().replace(";", ""),
                     params,
+                    paramColDefs,
                     preview.toString(),
                     node.updateColumn,
                     node.oldValue,
-                    node.newValue,
+                    typedNewVal,
                     node.relationReason
             ));
         }
@@ -2556,7 +2589,9 @@ public class DatabaseManager {
             for (PreparedUpdate pu : plan.executableUpdates) {
                 try (PreparedStatement pstmt = connection.prepareStatement(pu.sql)) {
                     for (int i = 0; i < pu.params.size(); i++) {
-                        pstmt.setObject(i + 1, pu.params.get(i));
+                        ColumnDefinition colDef = (pu.paramColumnDefs != null && i < pu.paramColumnDefs.size())
+                                ? pu.paramColumnDefs.get(i) : null;
+                        bindTypedParameter(pstmt, i + 1, pu.params.get(i), colDef);
                     }
                     int count = pstmt.executeUpdate();
                     totalUpdated += count;
@@ -2585,6 +2620,169 @@ public class DatabaseManager {
             try {
                 connection.setAutoCommit(origAutoCommit);
             } catch (Exception ignored) {}
+        }
+    }
+
+    private static Object findRowValueIgnoreCase(Map<String, Object> rowValues, String colName) {
+        if (rowValues == null || colName == null) return null;
+        if (rowValues.containsKey(colName)) return rowValues.get(colName);
+        for (Map.Entry<String, Object> e : rowValues.entrySet()) {
+            String key = e.getKey();
+            if (key == null) continue;
+            String clean = key.contains(".") ? key.split("\\.", 2)[1] : key;
+            if (clean.equalsIgnoreCase(colName)) {
+                return e.getValue();
+            }
+        }
+        return null;
+    }
+
+    private Map<String, ColumnDefinition> getColumnDefinitionMap(String tableName) {
+        Map<String, ColumnDefinition> map = new HashMap<>();
+        if (tableName == null) return map;
+        try {
+            List<ColumnDefinition> defs = getDetailedColumns(tableName);
+            for (ColumnDefinition cd : defs) {
+                if (cd != null && cd.name != null) {
+                    map.put(cd.name.toLowerCase(), cd);
+                }
+            }
+        } catch (Exception ignored) {}
+        return map;
+    }
+
+    /**
+     * Converts a raw UI/table value (typically a String from a JTextField) into the exact Java/JDBC type
+     * expected by the target database column so strict-typed engines like PostgreSQL never reject updates
+     * with "column is of type integer/boolean/date/numeric/uuid but expression is of type character varying".
+     */
+    public static Object coerceValueForColumn(Object value, ColumnDefinition colDef) {
+        if (value == null) return null;
+        if (colDef == null) return value;
+
+        String typeName = colDef.typeName != null ? colDef.typeName.toLowerCase().trim() : "";
+        int sqlType = colDef.dataType;
+
+        if (value instanceof String) {
+            String raw = (String) value;
+            String trimmed = raw.trim();
+            if (trimmed.equalsIgnoreCase("<NULL>")) return null;
+
+            boolean isTextType = sqlType == Types.VARCHAR || sqlType == Types.CHAR || sqlType == Types.LONGVARCHAR
+                    || sqlType == Types.NVARCHAR || sqlType == Types.NCHAR || sqlType == Types.CLOB
+                    || typeName.contains("char") || typeName.contains("text") || typeName.equals("citext");
+            if (isTextType) {
+                return raw;
+            }
+
+            // Empty string on non-text column -> NULL
+            if (trimmed.isEmpty() || trimmed.equalsIgnoreCase("null")) {
+                return null;
+            }
+
+            try {
+                // Integer / SmallInt / TinyInt
+                if (sqlType == Types.INTEGER || sqlType == Types.SMALLINT || sqlType == Types.TINYINT
+                        || typeName.equals("int") || typeName.equals("int2") || typeName.equals("int4")
+                        || typeName.equals("integer") || typeName.equals("smallint") || typeName.equals("tinyint")
+                        || typeName.equals("serial") || typeName.equals("smallserial")) {
+                    long parsed = Long.parseLong(trimmed);
+                    if (parsed >= Integer.MIN_VALUE && parsed <= Integer.MAX_VALUE) {
+                        return (int) parsed;
+                    }
+                    return parsed;
+                }
+                // BigInt
+                if (sqlType == Types.BIGINT || typeName.equals("int8") || typeName.equals("bigint") || typeName.equals("bigserial")) {
+                    return Long.parseLong(trimmed);
+                }
+                // Numeric / Decimal / Money
+                if (sqlType == Types.NUMERIC || sqlType == Types.DECIMAL
+                        || typeName.contains("numeric") || typeName.contains("decimal") || typeName.equals("money")) {
+                    return new java.math.BigDecimal(trimmed);
+                }
+                // Float / Double / Real
+                if (sqlType == Types.DOUBLE || sqlType == Types.FLOAT || sqlType == Types.REAL
+                        || typeName.contains("float") || typeName.contains("double") || typeName.equals("real")) {
+                    return Double.parseDouble(trimmed);
+                }
+                // Boolean
+                if (sqlType == Types.BOOLEAN || sqlType == Types.BIT || typeName.startsWith("bool")) {
+                    if (trimmed.equalsIgnoreCase("true") || trimmed.equals("1") || trimmed.equalsIgnoreCase("t") || trimmed.equalsIgnoreCase("yes")) {
+                        return Boolean.TRUE;
+                    }
+                    if (trimmed.equalsIgnoreCase("false") || trimmed.equals("0") || trimmed.equalsIgnoreCase("f") || trimmed.equalsIgnoreCase("no")) {
+                        return Boolean.FALSE;
+                    }
+                }
+                // Date
+                if (sqlType == Types.DATE || typeName.equals("date")) {
+                    String datePart = trimmed.length() >= 10 ? trimmed.substring(0, 10) : trimmed;
+                    return java.sql.Date.valueOf(datePart);
+                }
+                // Time
+                if (sqlType == Types.TIME || typeName.equals("time")) {
+                    return java.sql.Time.valueOf(trimmed);
+                }
+                // Timestamp
+                if (sqlType == Types.TIMESTAMP || sqlType == Types.TIMESTAMP_WITH_TIMEZONE || typeName.startsWith("timestamp")) {
+                    String normalized = trimmed.replace('T', ' ');
+                    if (normalized.endsWith("Z")) normalized = normalized.substring(0, normalized.length() - 1);
+                    if (normalized.length() == 10) normalized += " 00:00:00";
+                    else if (normalized.length() == 16) normalized += ":00";
+                    return java.sql.Timestamp.valueOf(normalized);
+                }
+                // UUID
+                if (typeName.equals("uuid")) {
+                    return java.util.UUID.fromString(trimmed);
+                }
+            } catch (Exception ignored) {
+                // Fall back to original string if parsing fails so DB returns a clear diagnostic error
+            }
+        }
+        return value;
+    }
+
+    /**
+     * Binds a parameter onto a PreparedStatement with full JDBC type awareness for PostgreSQL & all supported RDBMS.
+     */
+    public void bindTypedParameter(PreparedStatement pstmt, int paramIdx, Object value, ColumnDefinition colDef) throws SQLException {
+        Object coerced = coerceValueForColumn(value, colDef);
+        if (coerced == null) {
+            int sqlType = (colDef != null && colDef.dataType != 0) ? colDef.dataType : Types.NULL;
+            pstmt.setNull(paramIdx, sqlType);
+            return;
+        }
+        if (coerced instanceof Integer) {
+            pstmt.setInt(paramIdx, (Integer) coerced);
+        } else if (coerced instanceof Long) {
+            pstmt.setLong(paramIdx, (Long) coerced);
+        } else if (coerced instanceof Short) {
+            pstmt.setShort(paramIdx, (Short) coerced);
+        } else if (coerced instanceof java.math.BigDecimal) {
+            pstmt.setBigDecimal(paramIdx, (java.math.BigDecimal) coerced);
+        } else if (coerced instanceof Double) {
+            pstmt.setDouble(paramIdx, (Double) coerced);
+        } else if (coerced instanceof Float) {
+            pstmt.setFloat(paramIdx, (Float) coerced);
+        } else if (coerced instanceof Boolean) {
+            pstmt.setBoolean(paramIdx, (Boolean) coerced);
+        } else if (coerced instanceof java.sql.Date) {
+            pstmt.setDate(paramIdx, (java.sql.Date) coerced);
+        } else if (coerced instanceof java.sql.Time) {
+            pstmt.setTime(paramIdx, (java.sql.Time) coerced);
+        } else if (coerced instanceof java.sql.Timestamp) {
+            pstmt.setTimestamp(paramIdx, (java.sql.Timestamp) coerced);
+        } else if (coerced instanceof String && colDef != null && isPostgres()) {
+            String tn = colDef.typeName != null ? colDef.typeName.toLowerCase() : "";
+            if (tn.equals("json") || tn.equals("jsonb") || tn.equals("uuid") || tn.equals("inet") || tn.equals("cidr")
+                    || colDef.dataType == Types.OTHER) {
+                pstmt.setObject(paramIdx, coerced, Types.OTHER);
+                return;
+            }
+            pstmt.setString(paramIdx, (String) coerced);
+        } else {
+            pstmt.setObject(paramIdx, coerced);
         }
     }
 }

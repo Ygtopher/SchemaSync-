@@ -1,8 +1,32 @@
 # SchemaSync Changelog & Version History
 
-**Current Version:** 2.4.13  
+**Current Version:** 2.4.14  
 **Author:** NSENGIYUMVA Christophe  
 *Copyright © 2026 NSENGIYUMVA Christophe. All rights reserved.*
+
+---
+
+## [v2.4.14] - 2026-12-03
+### Fixed Multi-Table Cascade Update PostgreSQL Strict Type Coercion & Clipped Studio Toolbar
+
+#### 🛠️ Critical Bug Fix: PostgreSQL Strict Type Coercion in Cascade Update & Delete (`DatabaseManager`)
+* **Root Cause Fixed:** Updating a non-text column (such as an `integer`, `bigint`, `numeric`, `boolean`, `date`, `timestamp`, or `uuid` column) in the **Multi-Table Cascade Update Studio** previously bound raw `JTextField` input strings via `PreparedStatement.setObject(index, stringValue)`. On strictly-typed databases like **PostgreSQL**, this failed and rolled back the transaction with errors such as:
+  `ERREUR: la colonne « n_guichet » est de type integer mais l'expression est de type character varying`.
+  The same raw binding also caused silent foreign-key lookup mismatches when tracing linked child/parent tables with stringified table cell values.
+* **Schema-Aware Typed Coercion & Binding (`coerceValueForColumn`, `bindTypedParameter`):**
+  * Automatically inspects target column metadata (`getDetailedColumns`) to coerce string inputs into exact Java/JDBC types before binding: `INTEGER` / `SMALLINT` / `TINYINT` / `serial`, `BIGINT` / `int8`, `NUMERIC` / `DECIMAL` / `money` (`BigDecimal`), `DOUBLE` / `FLOAT` / `REAL`, `BOOLEAN` / `BIT`, `DATE`, `TIME`, `TIMESTAMP` / `TIMESTAMPTZ`, `UUID`, and PostgreSQL `json` / `jsonb` / `inet` / `cidr` (`Types.OTHER`).
+  * Treats empty strings, `"null"`, or `"<NULL>"` on non-text columns as typed SQL `NULL` (`PreparedStatement.setNull(idx, sqlType)`), while preserving text columns verbatim.
+  * Applied typed parameter binding across `regenerateCascadeUpdateScript`, `executeCascadeUpdatePlan`, `inspectChildUpdateDependencies`, `inspectParentUpdateDependencies`, and Cascade Delete (`inspectChildDependencies`).
+  * Generated SQL preview scripts now render coerced numeric and boolean values cleanly unquoted (e.g., `SET "n_guichet" = 17` instead of `'17'`).
+  * Added case-insensitive & schema-prefix-safe column lookup (`findRowValueIgnoreCase`) and accurate `affectedRowCount` updates for every linked child table in the **Column & Table Mapping Configurator** tab.
+
+#### 🎨 UI & Usability Fixes in Cascade Update Studio (`CascadeUpdateDialog`)
+* **Clipped Control Bar Fixed (`WrapLayout`):** Replaced `FlowLayout` with `WrapLayout` on the top control bar so the **`New Value:`** input field and **`⚡ Analyze & Trace Linked Records`** button wrap cleanly onto a second visible row instead of clipping behind the main tabs.
+* **Re-Analyze with Selected Records Fixed:** Clicking **`⚡ Analyze & Trace Linked Records`** (or pressing `Enter` in `New Value:`) while **`Target / Filter`** displays `N selected record(s)` now reuses the selected rows cleanly instead of attempting to execute an invalid `WHERE N selected record(s)` SQL query.
+
+#### ✅ Automated Test Coverage (`CascadeUpdateTest`)
+* Added comprehensive unit tests verifying strict PostgreSQL type coercion across `int4`, `int8`, `numeric`, `bool`, `date`, `timestamp`, `uuid`, `varchar`, and `NULL` / `<NULL>` values.
+* Added an end-to-end PostgreSQL-mode integration test verifying multi-table `INTEGER` cascade updates (`ad_cli` → `ad_cpt`), unquoted SQL preview generation, accurate child mapping counts, and `NULL` clearing.
 
 ---
 

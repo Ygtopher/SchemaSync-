@@ -1,6 +1,6 @@
 # Technology Stack & System Integration Guide
 
-**Version:** 2.4.13  
+**Version:** 2.4.14  
 **Creator & Lead Architect:** NSENGIYUMVA Christophe  
 *Copyright © 2026 NSENGIYUMVA Christophe. All rights reserved.*
 
