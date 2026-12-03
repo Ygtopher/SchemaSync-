@@ -2,6 +2,7 @@ package com.dbtool.ui.components;
 
 import com.dbtool.util.ThemeManager;
 
+import javax.swing.SwingUtilities;
 import java.awt.*;
 import java.awt.geom.RoundRectangle2D;
 import java.awt.image.BufferedImage;
@@ -62,10 +63,75 @@ public final class GlassSurfacePainter {
     }
 
     /**
+     * Paints the sharp desktop/custom wallpaper (or scenic backdrop) as the full-canvas background
+     * behind frosted cards when Transparent Frosted Glass + Wallpaper Blur Backdrop are active.
+     */
+    public static void paintBackdropCanvas(Graphics2D g2, Component comp, int w, int h) {
+        if (w <= 0 || h <= 0) return;
+        if (!ThemeManager.isTransparentFrostedTheme() || !ThemeManager.isWallpaperBackdropEnabled()) {
+            return;
+        }
+        boolean dark = ThemeManager.isDarkMode();
+        BufferedImage sharp = FrostedBackdropManager.getSharpBackdrop(dark);
+        if (sharp != null) {
+            drawAlignedBackdropSlice(g2, comp, new Rectangle(0, 0, w, h), sharp);
+            // Gentle atmospheric scrim so floating frosted cards pop cleanly
+            g2.setColor(dark ? new Color(8, 14, 24, 92) : new Color(240, 247, 255, 72));
+            g2.fillRect(0, 0, w, h);
+        }
+    }
+
+    /**
+     * Draws the aspect-fill ("cover") slice of {@code backdrop} aligned to {@code comp}'s position
+     * within its root window so frosted glass cards align seamlessly with the backdrop behind them.
+     */
+    private static void drawAlignedBackdropSlice(Graphics2D g2, Component comp, Shape clipShape, BufferedImage backdrop) {
+        if (backdrop == null) return;
+        int rootW = 1280;
+        int rootH = 720;
+        int offsetX = 0;
+        int offsetY = 0;
+
+        if (comp != null) {
+            Window root = SwingUtilities.getWindowAncestor(comp);
+            if (root != null && root.getWidth() > 0 && root.getHeight() > 0) {
+                rootW = root.getWidth();
+                rootH = root.getHeight();
+                Point p = SwingUtilities.convertPoint(comp, 0, 0, root);
+                offsetX = p.x;
+                offsetY = p.y;
+            } else if (comp.getWidth() > 0 && comp.getHeight() > 0) {
+                rootW = comp.getWidth();
+                rootH = comp.getHeight();
+            }
+        }
+
+        int imgW = backdrop.getWidth();
+        int imgH = backdrop.getHeight();
+        double scale = Math.max((double) rootW / imgW, (double) rootH / imgH);
+        int drawW = Math.max(1, (int) Math.round(imgW * scale));
+        int drawH = Math.max(1, (int) Math.round(imgH * scale));
+        int drawX = (rootW - drawW) / 2 - offsetX;
+        int drawY = (rootH - drawH) / 2 - offsetY;
+
+        Shape oldClip = g2.getClip();
+        if (clipShape != null) {
+            g2.clip(clipShape);
+        }
+        g2.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+        g2.drawImage(backdrop, drawX, drawY, drawW, drawH, null);
+        g2.setClip(oldClip);
+    }
+
+    /**
      * Paints the top application header bar with either standard flat styling,
-     * diffused Frosted Glass, or glossy Liquid Glass.
+     * diffused Frosted Glass, Transparent Frosted Glass, or glossy Liquid Glass.
      */
     public static void paintHeaderBar(Graphics2D g2, int w, int h) {
+        paintHeaderBar(g2, null, w, h);
+    }
+
+    public static void paintHeaderBar(Graphics2D g2, Component comp, int w, int h) {
         if (w <= 0 || h <= 0) return;
         ThemeManager.GlassStyle style = ThemeManager.getGlassStyle();
         boolean dark = ThemeManager.isDarkMode();
@@ -80,7 +146,25 @@ public final class GlassSurfacePainter {
 
         g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
 
-        if (style == ThemeManager.GlassStyle.FROSTED) {
+        if (style == ThemeManager.GlassStyle.TRANSPARENT_FROSTED) {
+            if (ThemeManager.isWallpaperBackdropEnabled()) {
+                drawAlignedBackdropSlice(g2, comp, new Rectangle(0, 0, w, h), FrostedBackdropManager.getBlurredBackdrop(dark));
+                g2.setColor(dark ? new Color(16, 24, 38, 168) : new Color(242, 248, 255, 192));
+                g2.fillRect(0, 0, w, h);
+            } else {
+                g2.setPaint(new GradientPaint(
+                        0, 0, dark ? new Color(22, 32, 48) : new Color(230, 241, 252),
+                        w, 0, dark ? new Color(18, 28, 44) : new Color(220, 235, 250)
+                ));
+                g2.fillRect(0, 0, w, h);
+            }
+            g2.setPaint(getFrostGrain(dark));
+            g2.fillRect(0, 0, w, h);
+            g2.setColor(dark ? new Color(255, 255, 255, 58) : new Color(255, 255, 255, 225));
+            g2.drawLine(0, 0, w, 0);
+            g2.setColor(dark ? new Color(165, 210, 250, 75) : new Color(150, 186, 220, 195));
+            g2.drawLine(0, h - 1, w, h - 1);
+        } else if (style == ThemeManager.GlassStyle.FROSTED) {
             // Soft horizontal frosted mist gradient
             Color left = dark ? new Color(26, 36, 52) : new Color(226, 238, 250);
             Color mid = dark ? new Color(34, 46, 65) : new Color(239, 246, 253);
@@ -159,7 +243,7 @@ public final class GlassSurfacePainter {
         g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
         RoundRectangle2D.Float shape = new RoundRectangle2D.Float(0.5f, 0.5f, w - 1f, h - 1f, arc, arc);
 
-        if (style == ThemeManager.GlassStyle.FROSTED) {
+        if (style == ThemeManager.GlassStyle.FROSTED || style == ThemeManager.GlassStyle.TRANSPARENT_FROSTED) {
             Color fill;
             if (active && !detached) {
                 fill = dark ? new Color(56, 92, 132, 175) : new Color(255, 255, 255, 215);
@@ -232,13 +316,54 @@ public final class GlassSurfacePainter {
      * Paints a rounded glass card/badge (used by Dashboard KPI & Health Dial widgets).
      */
     public static void paintGlassCard(Graphics2D g2, double x, double y, double w, double h, double arc) {
+        paintGlassCard(g2, null, x, y, w, h, arc);
+    }
+
+    public static void paintGlassCard(Graphics2D g2, Component comp, double x, double y, double w, double h, double arc) {
         if (w <= 2 || h <= 2) return;
         ThemeManager.GlassStyle style = ThemeManager.getGlassStyle();
         boolean dark = ThemeManager.isDarkMode();
         g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
         RoundRectangle2D.Double shape = new RoundRectangle2D.Double(x, y, w, h, arc, arc);
 
-        if (style == ThemeManager.GlassStyle.FROSTED) {
+        if (style == ThemeManager.GlassStyle.TRANSPARENT_FROSTED) {
+            if (ThemeManager.isWallpaperBackdropEnabled()) {
+                drawAlignedBackdropSlice(g2, comp, shape, FrostedBackdropManager.getBlurredBackdrop(dark));
+                g2.setPaint(new GradientPaint(
+                        (float) x, (float) y,
+                        dark ? new Color(20, 30, 46, 188) : new Color(255, 255, 255, 218),
+                        (float) (x + w), (float) (y + h),
+                        dark ? new Color(12, 19, 32, 206) : new Color(238, 246, 255, 206)
+                ));
+                g2.fill(shape);
+            } else {
+                g2.setColor(dark ? new Color(26, 38, 56, 215) : new Color(245, 250, 255, 225));
+                g2.fill(shape);
+            }
+
+            Shape oldClip = g2.getClip();
+            g2.clip(shape);
+            g2.setPaint(getFrostGrain(dark));
+            g2.fill(shape);
+            g2.setPaint(new GradientPaint(
+                    (float) x, (float) y,
+                    dark ? new Color(255, 255, 255, 28) : new Color(255, 255, 255, 125),
+                    (float) x, (float) (y + h * 0.4),
+                    new Color(255, 255, 255, 0)
+            ));
+            g2.fillRect((int) x, (int) y, (int) w, Math.max(1, (int) (h * 0.4)));
+            g2.setClip(oldClip);
+
+            // Luminous frosted glass rim matching translucent frosted glass cards
+            g2.setPaint(new GradientPaint(
+                    (float) x, (float) y,
+                    dark ? new Color(255, 255, 255, 118) : new Color(255, 255, 255, 235),
+                    (float) (x + w), (float) (y + h),
+                    dark ? new Color(148, 197, 238, 62) : new Color(156, 192, 224, 200)
+            ));
+            g2.setStroke(new BasicStroke(1.1f));
+            g2.draw(shape);
+        } else if (style == ThemeManager.GlassStyle.FROSTED) {
             g2.setColor(dark ? new Color(36, 48, 66, 215) : new Color(246, 250, 255, 225));
             g2.fill(shape);
             Shape oldClip = g2.getClip();
@@ -278,12 +403,32 @@ public final class GlassSurfacePainter {
      * Paints the bottom status bar surface when a glass theme is active.
      */
     public static void paintStatusBar(Graphics2D g2, int w, int h) {
+        paintStatusBar(g2, null, w, h);
+    }
+
+    public static void paintStatusBar(Graphics2D g2, Component comp, int w, int h) {
         if (w <= 0 || h <= 0) return;
         ThemeManager.GlassStyle style = ThemeManager.getGlassStyle();
         if (style == ThemeManager.GlassStyle.NONE) return;
         boolean dark = ThemeManager.isDarkMode();
 
-        if (style == ThemeManager.GlassStyle.FROSTED) {
+        if (style == ThemeManager.GlassStyle.TRANSPARENT_FROSTED) {
+            if (ThemeManager.isWallpaperBackdropEnabled()) {
+                drawAlignedBackdropSlice(g2, comp, new Rectangle(0, 0, w, h), FrostedBackdropManager.getBlurredBackdrop(dark));
+                g2.setColor(dark ? new Color(14, 22, 36, 175) : new Color(240, 247, 255, 198));
+                g2.fillRect(0, 0, w, h);
+            } else {
+                g2.setPaint(new GradientPaint(
+                        0, 0, dark ? new Color(22, 32, 48) : new Color(230, 240, 250),
+                        w, 0, dark ? new Color(18, 28, 42) : new Color(222, 235, 248)
+                ));
+                g2.fillRect(0, 0, w, h);
+            }
+            g2.setPaint(getFrostGrain(dark));
+            g2.fillRect(0, 0, w, h);
+            g2.setColor(dark ? new Color(165, 210, 250, 70) : new Color(156, 190, 222, 195));
+            g2.drawLine(0, 0, w, 0);
+        } else if (style == ThemeManager.GlassStyle.FROSTED) {
             g2.setPaint(new GradientPaint(
                     0, 0, dark ? new Color(30, 41, 58) : new Color(233, 242, 252),
                     w, 0, dark ? new Color(24, 34, 48) : new Color(224, 236, 249)

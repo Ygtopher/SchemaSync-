@@ -10,9 +10,16 @@ import javax.swing.plaf.ColorUIResource;
 import javax.swing.plaf.FontUIResource;
 import javax.swing.table.JTableHeader;
 import java.awt.*;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.InputStreamReader;
+import java.io.OutputStreamWriter;
+import java.nio.charset.StandardCharsets;
 import java.util.Collections;
 import java.util.Enumeration;
 import java.util.List;
+import java.util.Properties;
 import java.util.concurrent.CopyOnWriteArrayList;
 
 /**
@@ -24,7 +31,8 @@ public class ThemeManager {
     public enum GlassStyle {
         NONE,
         FROSTED,
-        LIQUID
+        LIQUID,
+        TRANSPARENT_FROSTED
     }
 
     public enum ThemePreset {
@@ -40,7 +48,9 @@ public class ThemeManager {
         FROSTED_GLASS_DARK("❄️ Frosted Glass (Dark)", true, GlassStyle.FROSTED, new Color(125, 211, 252), new Color(27, 35, 48), new Color(34, 44, 59), new Color(56, 72, 94)),
         FROSTED_GLASS_LIGHT("❄️ Frosted Glass (Light)", false, GlassStyle.FROSTED, new Color(2, 132, 199), new Color(238, 244, 250), new Color(229, 238, 247), new Color(196, 214, 232)),
         LIQUID_GLASS_DARK("💎 Liquid Glass (Dark)", true, GlassStyle.LIQUID, new Color(56, 189, 248), new Color(14, 22, 36), new Color(21, 32, 52), new Color(44, 68, 102)),
-        LIQUID_GLASS_LIGHT("💎 Liquid Glass (Light)", false, GlassStyle.LIQUID, new Color(14, 165, 233), new Color(245, 250, 255), new Color(233, 243, 253), new Color(184, 212, 238));
+        LIQUID_GLASS_LIGHT("💎 Liquid Glass (Light)", false, GlassStyle.LIQUID, new Color(14, 165, 233), new Color(245, 250, 255), new Color(233, 243, 253), new Color(184, 212, 238)),
+        TRANSPARENT_FROSTED_DARK("🪟 Transparent Frosted Glass (Dark)", true, GlassStyle.TRANSPARENT_FROSTED, new Color(147, 197, 253), new Color(22, 31, 44), new Color(29, 41, 58), new Color(62, 82, 108)),
+        TRANSPARENT_FROSTED_LIGHT("🪟 Transparent Frosted Glass (Light)", false, GlassStyle.TRANSPARENT_FROSTED, new Color(2, 132, 199), new Color(235, 243, 251), new Color(226, 237, 248), new Color(185, 206, 228));
 
         private final String displayName;
         private final boolean dark;
@@ -93,6 +103,54 @@ public class ThemeManager {
     private static ThemePreset currentPreset = ThemePreset.MIDNIGHT_BLUE;
     private static float uiScaleFactor = 1.0f;
     private static int baseFontSize = 13;
+    private static float windowOpacity = 0.88f;
+    private static boolean wallpaperBackdropEnabled = true;
+    private static String wallpaperPath = "";
+
+    private static final String PREF_KEY_THEME_PRESET = "theme.preset";
+    private static final String PREF_KEY_UI_SCALE = "theme.uiScale";
+    private static final String PREF_KEY_WINDOW_OPACITY = "theme.windowOpacity";
+    private static final String PREF_KEY_WALLPAPER_ENABLED = "theme.wallpaperBackdropEnabled";
+    private static final String PREF_KEY_WALLPAPER_PATH = "theme.wallpaperPath";
+    private static File preferencesFile = new File(System.getProperty("user.home"), ".dbtool/ui_preferences.properties");
+    private static volatile boolean preferencesLoaded = false;
+
+    /**
+     * All UIDefaults keys customized by Glass themes. Cleared before every
+     * Look-and-Feel switch so developer-level overrides never leak when
+     * transitioning between Glass and standard Dark/Light themes.
+     */
+    private static final String[] GLASS_UI_KEYS = {
+            "Panel.background",
+            "RootPane.background",
+            "OptionPane.background",
+            "ToolBar.background",
+            "MenuBar.background",
+            "SplitPane.background",
+            "TabbedPane.background",
+            "TabbedPane.contentAreaColor",
+            "TabbedPane.selectedBackground",
+            "Button.background",
+            "Button.hoverBackground",
+            "Button.borderColor",
+            "ToggleButton.background",
+            "TextField.background",
+            "ComboBox.background",
+            "ComboBox.buttonBackground",
+            "PopupMenu.background",
+            "PopupMenu.borderColor",
+            "PopupMenu.arc",
+            "Menu.background",
+            "MenuItem.background",
+            "CheckBoxMenuItem.background",
+            "Tree.background",
+            "List.background",
+            "Component.borderColor",
+            "Separator.foreground",
+            "TitlePane.background",
+            "TitlePane.inactiveBackground",
+            "ScrollBar.track"
+    };
 
     public interface ThemeChangeListener {
         void onThemeChanged(boolean isDark);
@@ -124,6 +182,30 @@ public class ThemeManager {
 
     public static boolean isGlassTheme() {
         return getGlassStyle() != GlassStyle.NONE;
+    }
+
+    public static boolean isTransparentFrostedTheme() {
+        return getGlassStyle() == GlassStyle.TRANSPARENT_FROSTED;
+    }
+
+    public static float getWindowOpacity() {
+        return windowOpacity;
+    }
+
+    /**
+     * Returns the live window opacity applied to native frames: uses the user's configured
+     * transparency when a Transparent Frosted Glass theme is active, and 1.0f (solid) otherwise.
+     */
+    public static float getEffectiveWindowOpacity() {
+        return isTransparentFrostedTheme() ? windowOpacity : 1.0f;
+    }
+
+    public static boolean isWallpaperBackdropEnabled() {
+        return wallpaperBackdropEnabled;
+    }
+
+    public static String getWallpaperPath() {
+        return wallpaperPath;
     }
 
     public static float getUiScaleFactor() {
@@ -199,6 +281,9 @@ public class ThemeManager {
         if (gs == GlassStyle.FROSTED) {
             return isDarkMode ? new Color(36, 47, 64) : new Color(224, 236, 248);
         }
+        if (gs == GlassStyle.TRANSPARENT_FROSTED) {
+            return isDarkMode ? new Color(28, 40, 58) : new Color(221, 235, 249);
+        }
         if (gs == GlassStyle.LIQUID) {
             return isDarkMode ? new Color(20, 33, 54) : new Color(224, 240, 255);
         }
@@ -216,7 +301,7 @@ public class ThemeManager {
 
     public static Color getRowHoverColor() {
         GlassStyle gs = getGlassStyle();
-        if (gs == GlassStyle.FROSTED) {
+        if (gs == GlassStyle.FROSTED || gs == GlassStyle.TRANSPARENT_FROSTED) {
             return isDarkMode ? new Color(50, 68, 92) : new Color(214, 232, 248);
         }
         if (gs == GlassStyle.LIQUID) {
@@ -237,12 +322,176 @@ public class ThemeManager {
         if (preset == null) return;
         currentPreset = preset;
         isDarkMode = preset.isDark();
+        preferencesLoaded = true;
+        savePreferences();
         applyTheme(toggleButton);
     }
 
     public static void setUiScaleFactor(float scaleFactor, Component toggleButton) {
         uiScaleFactor = Math.max(0.85f, Math.min(1.35f, scaleFactor));
+        preferencesLoaded = true;
+        savePreferences();
         applyTheme(toggleButton);
+    }
+
+    /**
+     * Sets the live see-through window opacity for Transparent Frosted Glass themes (65%–100%).
+     * If a value below 100% is chosen while on a solid theme, automatically switches to the
+     * matching Dark/Light Transparent Frosted Glass preset for immediate visual feedback.
+     */
+    public static void setWindowOpacity(float opacity, Component toggleButton) {
+        windowOpacity = Math.max(0.65f, Math.min(1.0f, opacity));
+        preferencesLoaded = true;
+        if (windowOpacity < 0.995f && !isTransparentFrostedTheme()) {
+            currentPreset = isDarkMode ? ThemePreset.TRANSPARENT_FROSTED_DARK : ThemePreset.TRANSPARENT_FROSTED_LIGHT;
+            isDarkMode = currentPreset.isDark();
+        }
+        savePreferences();
+        applyTheme(toggleButton);
+    }
+
+    public static void setWallpaperBackdropEnabled(boolean enabled, Component toggleButton) {
+        wallpaperBackdropEnabled = enabled;
+        preferencesLoaded = true;
+        savePreferences();
+        applyTheme(toggleButton);
+    }
+
+    public static void setWallpaperPath(String path, Component toggleButton) {
+        wallpaperPath = (path != null) ? path.trim() : "";
+        preferencesLoaded = true;
+        com.dbtool.ui.components.FrostedBackdropManager.invalidateCache();
+        if (!wallpaperPath.isEmpty()) {
+            wallpaperBackdropEnabled = true;
+            if (!isTransparentFrostedTheme()) {
+                currentPreset = isDarkMode ? ThemePreset.TRANSPARENT_FROSTED_DARK : ThemePreset.TRANSPARENT_FROSTED_LIGHT;
+                isDarkMode = currentPreset.isDark();
+            }
+        }
+        savePreferences();
+        applyTheme(toggleButton);
+    }
+
+    public static void chooseCustomWallpaper(Component parent, Component toggleButton) {
+        JFileChooser chooser = new JFileChooser();
+        chooser.setDialogTitle("Select Frosted Glass Backdrop Wallpaper");
+        chooser.setFileFilter(new javax.swing.filechooser.FileNameExtensionFilter(
+                "Images (*.png, *.jpg, *.jpeg, *.bmp, *.webp)", "png", "jpg", "jpeg", "bmp", "webp"));
+        if (wallpaperPath != null && !wallpaperPath.isBlank()) {
+            File prev = new File(wallpaperPath);
+            if (prev.getParentFile() != null && prev.getParentFile().exists()) {
+                chooser.setCurrentDirectory(prev.getParentFile());
+            }
+        }
+        if (chooser.showOpenDialog(parent) == JFileChooser.APPROVE_OPTION && chooser.getSelectedFile() != null) {
+            setWallpaperPath(chooser.getSelectedFile().getAbsolutePath(), toggleButton);
+        }
+    }
+
+    /**
+     * Redirects UI theme preference persistence for isolated unit tests.
+     * Passing {@code null} restores the default {@code ~/.dbtool/ui_preferences.properties} location.
+     */
+    public static synchronized void setPreferencesFileForTesting(File file) {
+        preferencesFile = (file != null)
+                ? file
+                : new File(System.getProperty("user.home"), ".dbtool/ui_preferences.properties");
+        preferencesLoaded = false;
+    }
+
+    /**
+     * Persists the active theme preset and UI zoom factor to disk so the next launch
+     * automatically restores the user's most recent appearance settings.
+     */
+    public static synchronized void savePreferences() {
+        try {
+            File target = preferencesFile;
+            if (target == null) return;
+            File parent = target.getParentFile();
+            if (parent != null && !parent.exists()) {
+                parent.mkdirs();
+            }
+            Properties props = new Properties();
+            if (target.exists()) {
+                try (InputStreamReader reader = new InputStreamReader(new FileInputStream(target), StandardCharsets.UTF_8)) {
+                    props.load(reader);
+                } catch (Exception ignored) {
+                    // Overwrite corrupt properties cleanly
+                }
+            }
+            props.setProperty(PREF_KEY_THEME_PRESET, (currentPreset != null ? currentPreset : ThemePreset.MIDNIGHT_BLUE).name());
+            props.setProperty(PREF_KEY_UI_SCALE, String.valueOf(uiScaleFactor));
+            props.setProperty(PREF_KEY_WINDOW_OPACITY, String.valueOf(windowOpacity));
+            props.setProperty(PREF_KEY_WALLPAPER_ENABLED, String.valueOf(wallpaperBackdropEnabled));
+            props.setProperty(PREF_KEY_WALLPAPER_PATH, wallpaperPath != null ? wallpaperPath : "");
+            try (OutputStreamWriter writer = new OutputStreamWriter(new FileOutputStream(target), StandardCharsets.UTF_8)) {
+                props.store(writer, "SchemaSync UI Appearance Preferences");
+            }
+        } catch (Exception ex) {
+            System.err.println("Warning: Failed to save theme preferences: " + ex.getMessage());
+        }
+    }
+
+    /**
+     * Loads persisted theme preset, UI zoom factor, and transparent frosted glass settings on first initialization.
+     */
+    public static synchronized void loadPreferencesIfNeeded() {
+        if (preferencesLoaded) return;
+        preferencesLoaded = true;
+        File target = preferencesFile;
+        if (target == null || !target.exists() || target.length() == 0) return;
+
+        Properties props = new Properties();
+        try (InputStreamReader reader = new InputStreamReader(new FileInputStream(target), StandardCharsets.UTF_8)) {
+            props.load(reader);
+        } catch (Exception ex) {
+            System.err.println("Warning: Failed to load theme preferences: " + ex.getMessage());
+            return;
+        }
+
+        String presetName = props.getProperty(PREF_KEY_THEME_PRESET);
+        if (presetName != null && !presetName.isBlank()) {
+            try {
+                ThemePreset loaded = ThemePreset.valueOf(presetName.trim());
+                currentPreset = loaded;
+                isDarkMode = loaded.isDark();
+            } catch (IllegalArgumentException ignored) {
+                // Keep default preset if an obsolete preset name was saved
+            }
+        }
+
+        String scaleStr = props.getProperty(PREF_KEY_UI_SCALE);
+        if (scaleStr != null && !scaleStr.isBlank()) {
+            try {
+                float loadedScale = Float.parseFloat(scaleStr.trim());
+                if (!Float.isNaN(loadedScale) && !Float.isInfinite(loadedScale)) {
+                    uiScaleFactor = Math.max(0.85f, Math.min(1.35f, loadedScale));
+                }
+            } catch (NumberFormatException ignored) {
+                // Keep default scale
+            }
+        }
+
+        String opacityStr = props.getProperty(PREF_KEY_WINDOW_OPACITY);
+        if (opacityStr != null && !opacityStr.isBlank()) {
+            try {
+                float loadedOpacity = Float.parseFloat(opacityStr.trim());
+                if (!Float.isNaN(loadedOpacity) && !Float.isInfinite(loadedOpacity)) {
+                    windowOpacity = Math.max(0.65f, Math.min(1.0f, loadedOpacity));
+                }
+            } catch (NumberFormatException ignored) {}
+        }
+
+        String wallEnabledStr = props.getProperty(PREF_KEY_WALLPAPER_ENABLED);
+        if (wallEnabledStr != null && !wallEnabledStr.isBlank()) {
+            wallpaperBackdropEnabled = Boolean.parseBoolean(wallEnabledStr.trim());
+        }
+
+        String wallPathStr = props.getProperty(PREF_KEY_WALLPAPER_PATH);
+        if (wallPathStr != null) {
+            wallpaperPath = wallPathStr.trim();
+            com.dbtool.ui.components.FrostedBackdropManager.invalidateCache();
+        }
     }
 
     public static void showThemePopupMenu(Component invoker, Component toggleButton) {
@@ -276,6 +525,42 @@ public class ThemeManager {
         }
 
         menu.addSeparator();
+        JMenu transparencyMenu = new JMenu("🪟 Transparency & Glass Backdrop");
+        JMenu opacityMenu = new JMenu("See-Through Window Opacity (" + Math.round(windowOpacity * 100) + "%)");
+        float[] opacities = {0.75f, 0.82f, 0.88f, 0.94f, 1.0f};
+        String[] opacityLabels = {
+                "75% (Ultra See-Through)",
+                "82% (Strong See-Through)",
+                "88% (Balanced Glass — Default)",
+                "94% (Subtle See-Through)",
+                "100% (Solid / Opaque)"
+        };
+        for (int i = 0; i < opacities.length; i++) {
+            final float op = opacities[i];
+            boolean active = Math.abs(windowOpacity - op) < 0.025f;
+            JCheckBoxMenuItem opItem = new JCheckBoxMenuItem(opacityLabels[i], active);
+            opItem.addActionListener(e -> setWindowOpacity(op, toggleButton));
+            opacityMenu.add(opItem);
+        }
+        transparencyMenu.add(opacityMenu);
+        transparencyMenu.addSeparator();
+
+        JCheckBoxMenuItem backdropToggle = new JCheckBoxMenuItem("🌌 Frosted Wallpaper Blur Backdrop", wallpaperBackdropEnabled);
+        backdropToggle.addActionListener(e -> setWallpaperBackdropEnabled(backdropToggle.isSelected(), toggleButton));
+        transparencyMenu.add(backdropToggle);
+
+        JMenuItem pickWallpaperItem = new JMenuItem("🖼️ Choose Custom Backdrop Image...");
+        pickWallpaperItem.addActionListener(e -> chooseCustomWallpaper(invoker, toggleButton));
+        transparencyMenu.add(pickWallpaperItem);
+
+        JMenuItem autoWallpaperItem = new JMenuItem("🖥️ Use Desktop Wallpaper / Scenic (Auto)");
+        autoWallpaperItem.setEnabled(wallpaperPath != null && !wallpaperPath.isBlank());
+        autoWallpaperItem.addActionListener(e -> setWallpaperPath("", toggleButton));
+        transparencyMenu.add(autoWallpaperItem);
+
+        menu.add(transparencyMenu);
+
+        menu.addSeparator();
         JMenuItem scaleHeader = new JMenuItem("🔍 Interface Zoom / Font Scale");
         scaleHeader.setEnabled(false);
         scaleHeader.setFont(scaleHeader.getFont().deriveFont(Font.BOLD));
@@ -295,11 +580,22 @@ public class ThemeManager {
     }
 
     public static void init(Component toggleButton) {
+        loadPreferencesIfNeeded();
         applyTheme(toggleButton);
+    }
+
+    private static void clearGlassUiDefaults() {
+        for (String key : GLASS_UI_KEYS) {
+            UIManager.put(key, null);
+        }
     }
 
     private static void applyTheme(Component toggleButton) {
         try {
+            // Reset any prior Glass developer-default overrides before installing the new LAF
+            // so switching from Light Glass -> Dark (or Dark Glass -> Light) never leaves stale colors.
+            clearGlassUiDefaults();
+
             if (isDarkMode) {
                 UIManager.setLookAndFeel(new FlatMacDarkLaf());
                 UIManager.put("ScrollBar.thumb", new ColorUIResource(new Color(95, 105, 125)));
@@ -340,7 +636,7 @@ public class ThemeManager {
             UIManager.put("TextComponent.margin", new Insets(3, 8, 3, 8));
             UIManager.put("CheckBox.arc", 5);
 
-            // Glassmorphism surface palette overrides when Frosted Glass or Liquid Glass is active
+            // Glassmorphism surface palette overrides when Frosted Glass, Transparent Frosted Glass, or Liquid Glass is active
             if (gs == GlassStyle.FROSTED) {
                 ColorUIResource panelBg = new ColorUIResource(isDarkMode ? new Color(30, 40, 55) : new Color(233, 241, 249));
                 ColorUIResource controlBg = new ColorUIResource(isDarkMode ? new Color(41, 55, 75) : new Color(246, 250, 255));
@@ -349,6 +645,14 @@ public class ThemeManager {
                 ColorUIResource popupBg = new ColorUIResource(isDarkMode ? new Color(34, 46, 64) : new Color(244, 249, 254));
                 applyGlassUiDefaults(panelBg, controlBg, controlHover, borderCol, popupBg,
                         isDarkMode ? new Color(46, 66, 94) : new Color(214, 232, 248));
+            } else if (gs == GlassStyle.TRANSPARENT_FROSTED) {
+                ColorUIResource panelBg = new ColorUIResource(isDarkMode ? new Color(22, 31, 45) : new Color(232, 241, 250));
+                ColorUIResource controlBg = new ColorUIResource(isDarkMode ? new Color(35, 49, 70) : new Color(247, 251, 255));
+                ColorUIResource controlHover = new ColorUIResource(isDarkMode ? new Color(48, 67, 94) : new Color(255, 255, 255));
+                ColorUIResource borderCol = new ColorUIResource(isDarkMode ? new Color(110, 140, 176) : new Color(168, 196, 224));
+                ColorUIResource popupBg = new ColorUIResource(isDarkMode ? new Color(26, 38, 56) : new Color(244, 249, 255));
+                applyGlassUiDefaults(panelBg, controlBg, controlHover, borderCol, popupBg,
+                        isDarkMode ? new Color(44, 68, 100) : new Color(210, 231, 250));
             } else if (gs == GlassStyle.LIQUID) {
                 ColorUIResource panelBg = new ColorUIResource(isDarkMode ? new Color(16, 26, 44) : new Color(235, 245, 255));
                 ColorUIResource controlBg = new ColorUIResource(isDarkMode ? new Color(26, 42, 68) : new Color(250, 253, 255));
@@ -418,6 +722,14 @@ public class ThemeManager {
             FlatLaf.updateUI();
             com.dbtool.ui.components.UiIconFactory.clearCache();
 
+            for (Window window : Window.getWindows()) {
+                SwingUtilities.updateComponentTreeUI(window);
+                syncComponentTreeThemeColors(window);
+                WindowsDwmBackdrop.applyToWindow(window, getGlassStyle(), isDarkMode, getEffectiveWindowOpacity());
+            }
+
+            // Notify theme listeners AFTER Swing's component tree UI refresh so custom panels
+            // (DashboardPanel, SplineAreaChartPanel, StatusBar, etc.) apply their final theme state cleanly.
             for (ThemeChangeListener l : listeners) {
                 try {
                     l.onThemeChanged(isDarkMode);
@@ -427,9 +739,7 @@ public class ThemeManager {
             }
 
             for (Window window : Window.getWindows()) {
-                SwingUtilities.updateComponentTreeUI(window);
-                syncComponentTreeThemeColors(window);
-                WindowsDwmBackdrop.applyToWindow(window, getGlassStyle(), isDarkMode);
+                window.repaint();
             }
         } catch (Exception ex) {
             ex.printStackTrace();

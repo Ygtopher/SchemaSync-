@@ -68,6 +68,12 @@ public class SplineAreaChartPanel extends JPanel {
     private int hoveredPointIndex = -1;
     private Point mousePoint = null;
 
+    // Header labels & control containers for live theme sync
+    private JLabel titleLabel;
+    private JLabel subLabel;
+    private JPanel metricBox;
+    private JPanel timeBox;
+
     // UI Buttons
     private JButton btnVolume;
     private JButton btnLatency;
@@ -83,6 +89,7 @@ public class SplineAreaChartPanel extends JPanel {
     private JLabel lowValueLabel;
     private JLabel p99ValueLabel;
     private JLabel rateValueLabel;
+    private final List<JLabel> telemetryTitleLabels = new ArrayList<>();
 
     public SplineAreaChartPanel() {
         setLayout(new BorderLayout(0, 10));
@@ -93,6 +100,40 @@ public class SplineAreaChartPanel extends JPanel {
         initHeaderControls();
         initCanvas();
         initTelemetryRow();
+
+        ThemeManager.addThemeChangeListener(isDark -> applyThemeColors());
+    }
+
+    /**
+     * Re-applies live theme colors across header labels, filter buttons, borders,
+     * and telemetry sub-cards whenever the application theme changes.
+     */
+    public void applyThemeColors() {
+        if (titleLabel != null) titleLabel.setForeground(ThemeManager.getTextColor());
+        if (subLabel != null) subLabel.setForeground(ThemeManager.getMutedTextColor());
+
+        Color borderCol = ThemeManager.getBorderColor();
+        if (metricBox != null) metricBox.setBorder(BorderFactory.createLineBorder(borderCol, 1));
+        if (timeBox != null) timeBox.setBorder(BorderFactory.createLineBorder(borderCol, 1));
+
+        if (btnVolume != null) styleButtonState(btnVolume, currentMode == MetricMode.QUERY_VOLUME);
+        if (btnLatency != null) styleButtonState(btnLatency, currentMode == MetricMode.AVG_LATENCY);
+        if (btnStorage != null) styleButtonState(btnStorage, currentMode == MetricMode.STORAGE_GROWTH);
+
+        if (btn24h != null) styleButtonState(btn24h, currentRange == TimeRange.HOURS_24);
+        if (btn7d != null) styleButtonState(btn7d, currentRange == TimeRange.DAYS_7);
+        if (btn30d != null) styleButtonState(btn30d, currentRange == TimeRange.DAYS_30);
+        if (btn12m != null) styleButtonState(btn12m, currentRange == TimeRange.MONTHS_12);
+
+        Color mutedCol = ThemeManager.getMutedTextColor();
+        for (JLabel lbl : telemetryTitleLabels) {
+            lbl.setForeground(mutedCol);
+        }
+        if (peakValueLabel != null) {
+            peakValueLabel.setForeground(ThemeManager.getTextColor());
+        }
+        revalidate();
+        repaint();
     }
 
     private void loadDefaultData() {
@@ -163,11 +204,11 @@ public class SplineAreaChartPanel extends JPanel {
         titlePanel.setLayout(new BoxLayout(titlePanel, BoxLayout.Y_AXIS));
         titlePanel.setOpaque(false);
 
-        JLabel titleLabel = new JLabel("📈 Database Workload & Execution Throughput");
+        titleLabel = new JLabel("📈 Database Workload & Execution Throughput");
         titleLabel.setFont(ThemeManager.getUiFont(Font.BOLD, 14));
         titleLabel.setForeground(ThemeManager.getTextColor());
 
-        JLabel subLabel = new JLabel("Continuous execution volume, latency distribution, and throughput trend");
+        subLabel = new JLabel("Continuous execution volume, latency distribution, and throughput trend");
         subLabel.setFont(ThemeManager.getUiFont(Font.PLAIN, 11));
         subLabel.setForeground(ThemeManager.getMutedTextColor());
 
@@ -181,7 +222,7 @@ public class SplineAreaChartPanel extends JPanel {
         controlsPanel.setOpaque(false);
 
         // Metric switch buttons
-        JPanel metricBox = new JPanel(new FlowLayout(FlowLayout.CENTER, 2, 2));
+        metricBox = new JPanel(new FlowLayout(FlowLayout.CENTER, 2, 2));
         metricBox.setOpaque(false);
         metricBox.setBorder(BorderFactory.createLineBorder(ThemeManager.getBorderColor(), 1));
 
@@ -199,7 +240,7 @@ public class SplineAreaChartPanel extends JPanel {
         controlsPanel.add(metricBox);
 
         // Time range buttons
-        JPanel timeBox = new JPanel(new FlowLayout(FlowLayout.CENTER, 2, 2));
+        timeBox = new JPanel(new FlowLayout(FlowLayout.CENTER, 2, 2));
         timeBox.setOpaque(false);
         timeBox.setBorder(BorderFactory.createLineBorder(ThemeManager.getBorderColor(), 1));
 
@@ -238,8 +279,9 @@ public class SplineAreaChartPanel extends JPanel {
             btn.setBackground(ThemeManager.getAccentColor());
             btn.setForeground(Color.WHITE);
         } else {
-            btn.setBackground(ThemeManager.isDark() ? new Color(30, 35, 48) : new Color(240, 242, 246));
-            btn.setForeground(ThemeManager.getMutedTextColor());
+            boolean dark = ThemeManager.isDark();
+            btn.setBackground(dark ? new Color(30, 35, 48) : new Color(236, 241, 248));
+            btn.setForeground(dark ? new Color(180, 192, 210) : new Color(51, 65, 85));
         }
     }
 
@@ -289,17 +331,38 @@ public class SplineAreaChartPanel extends JPanel {
     }
 
     private JPanel createTelemetryCard(String title, JLabel valueLabel, Color valueColor) {
-        JPanel card = new JPanel();
+        JPanel card = new JPanel() {
+            @Override
+            protected void paintComponent(Graphics g) {
+                super.paintComponent(g);
+                int w = getWidth();
+                int h = getHeight();
+                if (w <= 2 || h <= 2) return;
+                Graphics2D g2 = (Graphics2D) g.create();
+                try {
+                    g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                    if (ThemeManager.isGlassTheme()) {
+                        GlassSurfacePainter.paintGlassCard(g2, this, 0.5, 0.5, w - 1.0, h - 1.0, 10.0);
+                    } else {
+                        RoundRectangle2D.Double shape = new RoundRectangle2D.Double(0.5, 0.5, w - 1.0, h - 1.0, 8.0, 8.0);
+                        g2.setColor(ThemeManager.isDark() ? new Color(24, 28, 40) : new Color(245, 248, 252));
+                        g2.fill(shape);
+                        g2.setColor(ThemeManager.getBorderColor());
+                        g2.draw(shape);
+                    }
+                } finally {
+                    g2.dispose();
+                }
+            }
+        };
+        card.setOpaque(false);
         card.setLayout(new BoxLayout(card, BoxLayout.Y_AXIS));
-        card.setBackground(ThemeManager.isDark() ? new Color(24, 28, 40) : new Color(245, 247, 250));
-        card.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createLineBorder(ThemeManager.getBorderColor(), 1),
-                new EmptyBorder(8, 12, 8, 12)
-        ));
+        card.setBorder(new EmptyBorder(8, 12, 8, 12));
 
         JLabel titleLbl = new JLabel(title);
         titleLbl.setFont(ThemeManager.getUiFont(Font.PLAIN, 11));
         titleLbl.setForeground(ThemeManager.getMutedTextColor());
+        telemetryTitleLabels.add(titleLbl);
 
         valueLabel.setFont(ThemeManager.getUiFont(Font.BOLD, 13));
         valueLabel.setForeground(valueColor);

@@ -40,7 +40,7 @@ public class StatusBar extends JPanel {
         if (ThemeManager.isGlassTheme()) {
             Graphics2D g2 = (Graphics2D) g.create();
             try {
-                GlassSurfacePainter.paintStatusBar(g2, getWidth(), getHeight());
+                GlassSurfacePainter.paintStatusBar(g2, this, getWidth(), getHeight());
             } finally {
                 g2.dispose();
             }

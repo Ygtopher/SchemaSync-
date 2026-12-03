@@ -1,6 +1,6 @@
 # SchemaSync Documentation Hub
 
-**Version:** 2.4.21  
+**Version:** 2.4.22  
 **Creator & Lead Architect:** NSENGIYUMVA Christophe  
 *Copyright © 2026 NSENGIYUMVA Christophe. All rights reserved.*
 

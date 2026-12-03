@@ -75,6 +75,7 @@ public class DashboardPanel extends JPanel {
     private JLabel engineIconLabel;
     private JLabel dbNameLabel;
     private JLabel connStatusPill;
+    private JLabel versionBadge;
     private JLabel connDetailsLabel;
     private HealthDialComponent healthDial;
     private JButton refreshBtn;
@@ -104,9 +105,16 @@ public class DashboardPanel extends JPanel {
 
     // Recent Query Timeline Container
     private JPanel queryTimelineContainer;
+    private JScrollPane mainScrollPane;
+
+    // Dynamic theme-synced component collections
+    private final List<JLabel> primaryTextLabels = new ArrayList<>();
+    private final List<JLabel> mutedTextLabels = new ArrayList<>();
+    private final List<Map.Entry<JLabel, UiIconFactory.IconType>> accentIcons = new ArrayList<>();
 
     // State Tracking
     private volatile int lastHealthScore = 95;
+    private volatile int lastMissingPks = -1;
     private final List<TableStorageInfo> currentTopTables = new ArrayList<>();
 
     public DashboardPanel(DatabaseManager dbManager,
@@ -135,6 +143,9 @@ public class DashboardPanel extends JPanel {
 
         initUI();
         refreshUsageStatistics();
+
+        // Live theme synchronization across all Dark, Light, Frosted Glass, and Liquid Glass presets
+        ThemeManager.addThemeChangeListener(isDark -> applyThemeColors());
 
         // Auto-refresh when telemetry records new actions (only when dashboard is visible)
         AppUsageTracker.addListener(() -> {
@@ -184,35 +195,121 @@ public class DashboardPanel extends JPanel {
         // 6. Recent Query Execution Activity Timeline
         scrollRoot.add(createQueryActivitySection());
 
-        JScrollPane scrollPane = new JScrollPane(scrollRoot);
-        scrollPane.setBorder(BorderFactory.createEmptyBorder());
-        scrollPane.getVerticalScrollBar().setUnitIncrement(16);
-        scrollPane.setOpaque(false);
-        scrollPane.getViewport().setOpaque(false);
+        mainScrollPane = new JScrollPane(scrollRoot);
+        mainScrollPane.setBorder(BorderFactory.createEmptyBorder());
+        mainScrollPane.getVerticalScrollBar().setUnitIncrement(16);
+        mainScrollPane.setOpaque(false);
+        mainScrollPane.getViewport().setOpaque(false);
 
-        add(scrollPane, BorderLayout.CENTER);
+        add(mainScrollPane, BorderLayout.CENTER);
+    }
+
+    @Override
+    protected void paintComponent(Graphics g) {
+        super.paintComponent(g);
+        if (ThemeManager.isTransparentFrostedTheme() && ThemeManager.isWallpaperBackdropEnabled()) {
+            Graphics2D g2 = (Graphics2D) g.create();
+            try {
+                com.dbtool.ui.components.GlassSurfacePainter.paintBackdropCanvas(g2, this, getWidth(), getHeight());
+            } finally {
+                g2.dispose();
+            }
+        }
     }
 
     private JPanel createCardWrapper() {
-        JPanel card = new JPanel(new BorderLayout());
-        card.setBackground(ThemeManager.isDark() ? new Color(24, 28, 40) : Color.WHITE);
-        card.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createLineBorder(ThemeManager.getBorderColor(), 1),
-                new EmptyBorder(4, 4, 4, 4)
-        ));
+        ThemedCardPanel card = new ThemedCardPanel(CardVariant.PRIMARY, new BorderLayout());
+        card.setBorder(new EmptyBorder(5, 5, 5, 5));
         return card;
+    }
+
+    private JLabel trackPrimaryLabel(JLabel lbl) {
+        lbl.setForeground(ThemeManager.getTextColor());
+        primaryTextLabels.add(lbl);
+        return lbl;
+    }
+
+    private JLabel trackMutedLabel(JLabel lbl) {
+        lbl.setForeground(ThemeManager.getMutedTextColor());
+        mutedTextLabels.add(lbl);
+        return lbl;
+    }
+
+    /**
+     * Re-applies live theme colors, icons, borders, and dynamic child cards whenever
+     * the user switches between Dark, Light, Frosted Glass, or Liquid Glass themes.
+     */
+    public void applyThemeColors() {
+        Color textCol = ThemeManager.getTextColor();
+        Color mutedCol = ThemeManager.getMutedTextColor();
+        Color accentCol = ThemeManager.getAccentColor();
+        Color borderCol = ThemeManager.getBorderColor();
+
+        for (JLabel lbl : primaryTextLabels) {
+            lbl.setForeground(textCol);
+        }
+        for (JLabel lbl : mutedTextLabels) {
+            lbl.setForeground(mutedCol);
+        }
+        for (Map.Entry<JLabel, UiIconFactory.IconType> entry : accentIcons) {
+            entry.getKey().setIcon(UiIconFactory.getIcon(entry.getValue(), 16, accentCol));
+        }
+
+        if (engineIconLabel != null) {
+            engineIconLabel.setIcon(UiIconFactory.getIcon(UiIconFactory.IconType.DATABASE, 26, accentCol));
+        }
+        if (refreshBtn != null) {
+            refreshBtn.setIcon(UiIconFactory.getIcon(UiIconFactory.IconType.REFRESH, 12, textCol));
+        }
+        if (connStatusPill != null) {
+            connStatusPill.setBorder(BorderFactory.createCompoundBorder(
+                    BorderFactory.createLineBorder(borderCol, 1),
+                    new EmptyBorder(2, 7, 2, 7)
+            ));
+            if (dbManager == null || !dbManager.isConnected()) {
+                connStatusPill.setForeground(mutedCol);
+            }
+        }
+        if (versionBadge != null) {
+            versionBadge.setBorder(BorderFactory.createCompoundBorder(
+                    BorderFactory.createLineBorder(borderCol, 1),
+                    new EmptyBorder(2, 5, 2, 5)
+            ));
+        }
+
+        if (splineChartPanel != null) {
+            splineChartPanel.applyThemeColors();
+        }
+        if (insightsContainer != null) {
+            if (lastMissingPks >= 0) {
+                updateActionableInsights(lastMissingPks);
+            } else {
+                populateDefaultInsights();
+            }
+        }
+        if (storageBarsContainer != null) {
+            populateDefaultStorageBars();
+        }
+        if (queryTimelineContainer != null) {
+            populateRecentQueries();
+        }
+        if (mainScrollPane != null) {
+            mainScrollPane.setOpaque(false);
+            if (mainScrollPane.getViewport() != null) {
+                mainScrollPane.getViewport().setOpaque(false);
+            }
+        }
+
+        revalidate();
+        repaint();
     }
 
     // ==========================================
     // 1. HERO HEADER WITH RADIAL HEALTH GAUGE
     // ==========================================
     private JPanel createHeroHeader() {
-        JPanel hero = new JPanel(new BorderLayout(14, 10));
-        hero.setBackground(ThemeManager.isDark() ? new Color(24, 28, 42) : Color.WHITE);
-        hero.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createLineBorder(ThemeManager.getBorderColor(), 1),
-                new EmptyBorder(14, 18, 14, 18)
-        ));
+        ThemedCardPanel hero = new ThemedCardPanel(CardVariant.HERO, new BorderLayout(14, 10));
+        hero.setBorder(new EmptyBorder(14, 18, 14, 18));
 
         // Left: Engine Emblem, Name, Status Pill & Host Info
         JPanel left = new JPanel(new FlowLayout(FlowLayout.LEFT, 14, 0));
@@ -228,23 +325,21 @@ public class DashboardPanel extends JPanel {
         JPanel titleRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
         titleRow.setOpaque(false);
 
-        dbNameLabel = new JLabel("Database Overview");
+        dbNameLabel = trackPrimaryLabel(new JLabel("Database Overview"));
         dbNameLabel.setFont(ThemeManager.getUiFont(Font.BOLD, 18));
-        dbNameLabel.setForeground(ThemeManager.getTextColor());
         titleRow.add(dbNameLabel);
 
         connStatusPill = new JLabel("Offline");
         connStatusPill.setFont(ThemeManager.getUiFont(Font.BOLD, 11));
-        connStatusPill.setForeground(Color.GRAY);
+        connStatusPill.setForeground(ThemeManager.getMutedTextColor());
         connStatusPill.setBorder(BorderFactory.createCompoundBorder(
                 BorderFactory.createLineBorder(ThemeManager.getBorderColor(), 1),
                 new EmptyBorder(2, 7, 2, 7)
         ));
         titleRow.add(connStatusPill);
 
-        JLabel versionBadge = new JLabel("v" + com.dbtool.Main.APP_VERSION);
+        versionBadge = trackMutedLabel(new JLabel("v" + com.dbtool.Main.APP_VERSION));
         versionBadge.setFont(ThemeManager.getUiFont(Font.PLAIN, 10));
-        versionBadge.setForeground(ThemeManager.getMutedTextColor());
         versionBadge.setBorder(BorderFactory.createCompoundBorder(
                 BorderFactory.createLineBorder(ThemeManager.getBorderColor(), 1),
                 new EmptyBorder(2, 5, 2, 5)
@@ -254,9 +349,8 @@ public class DashboardPanel extends JPanel {
         infoBlock.add(titleRow);
         infoBlock.add(Box.createVerticalStrut(3));
 
-        connDetailsLabel = new JLabel("No active database session • Connect to view live telemetry");
+        connDetailsLabel = trackMutedLabel(new JLabel("No active database session • Connect to view live telemetry"));
         connDetailsLabel.setFont(ThemeManager.getUiFont(Font.PLAIN, 12));
-        connDetailsLabel.setForeground(ThemeManager.getMutedTextColor());
         infoBlock.add(connDetailsLabel);
 
         left.add(infoBlock);
@@ -335,20 +429,15 @@ public class DashboardPanel extends JPanel {
 
     private JPanel createKpiCard(String title, UiIconFactory.IconType iconType, Color accentColor,
                                  JLabel mainValueLabel, JLabel subLabel) {
-        JPanel card = new JPanel(new BorderLayout(8, 6));
-        card.setBackground(ThemeManager.isDark() ? new Color(24, 28, 40) : Color.WHITE);
-        card.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createLineBorder(ThemeManager.getBorderColor(), 1),
-                new EmptyBorder(12, 14, 12, 14)
-        ));
+        ThemedCardPanel card = new ThemedCardPanel(CardVariant.PRIMARY, new BorderLayout(8, 6));
+        card.setBorder(new EmptyBorder(12, 14, 12, 14));
 
         // Top line: Title + Icon
         JPanel topLine = new JPanel(new BorderLayout());
         topLine.setOpaque(false);
 
-        JLabel titleLbl = new JLabel(title.toUpperCase());
+        JLabel titleLbl = trackMutedLabel(new JLabel(title.toUpperCase()));
         titleLbl.setFont(ThemeManager.getUiFont(Font.BOLD, 10));
-        titleLbl.setForeground(ThemeManager.getMutedTextColor());
         topLine.add(titleLbl, BorderLayout.WEST);
 
         JLabel iconLbl = new JLabel(UiIconFactory.getIcon(iconType, 15, accentColor));
@@ -357,12 +446,12 @@ public class DashboardPanel extends JPanel {
 
         // Center: Big Bold Number
         mainValueLabel.setFont(ThemeManager.getUiFont(Font.BOLD, 22));
-        mainValueLabel.setForeground(ThemeManager.getTextColor());
+        trackPrimaryLabel(mainValueLabel);
         card.add(mainValueLabel, BorderLayout.CENTER);
 
         // Bottom: Detail subtitle
         subLabel.setFont(ThemeManager.getUiFont(Font.PLAIN, 11));
-        subLabel.setForeground(ThemeManager.getMutedTextColor());
+        trackMutedLabel(subLabel);
         card.add(subLabel, BorderLayout.SOUTH);
 
         return card;
@@ -372,12 +461,8 @@ public class DashboardPanel extends JPanel {
     // 3. ACTIONABLE SCHEMA INSIGHTS FEED
     // ==========================================
     private JPanel createActionableInsightsSection() {
-        JPanel section = new JPanel(new BorderLayout(8, 8));
-        section.setBackground(ThemeManager.isDark() ? new Color(26, 30, 44) : new Color(254, 252, 245));
-        section.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createLineBorder(new Color(245, 158, 11, 80), 1),
-                new EmptyBorder(12, 16, 12, 16)
-        ));
+        ThemedCardPanel section = new ThemedCardPanel(CardVariant.INSIGHT_SECTION, new BorderLayout(8, 8));
+        section.setBorder(new EmptyBorder(12, 16, 12, 16));
 
         JPanel header = new JPanel(new BorderLayout());
         header.setOpaque(false);
@@ -387,16 +472,22 @@ public class DashboardPanel extends JPanel {
         title.setForeground(new Color(217, 119, 6));
         header.add(title, BorderLayout.WEST);
 
-        JLabel note = new JLabel("Live Automated Diagnostics");
+        JLabel note = trackMutedLabel(new JLabel("Live Automated Diagnostics"));
         note.setFont(ThemeManager.getUiFont(Font.PLAIN, 10));
-        note.setForeground(ThemeManager.getMutedTextColor());
         header.add(note, BorderLayout.EAST);
         section.add(header, BorderLayout.NORTH);
 
         insightsContainer = new JPanel(new GridLayout(1, 2, 10, 0));
         insightsContainer.setOpaque(false);
 
-        // Default initial items
+        populateDefaultInsights();
+
+        section.add(insightsContainer, BorderLayout.CENTER);
+        return section;
+    }
+
+    private void populateDefaultInsights() {
+        insightsContainer.removeAll();
         insightsContainer.add(createInsightItem(
                 "Missing Primary Key",
                 "Tables without Primary Keys risk replication errors and slow lookups.",
@@ -409,18 +500,13 @@ public class DashboardPanel extends JPanel {
                 "Add Index",
                 onOpenIndexAdvisor
         ));
-
-        section.add(insightsContainer, BorderLayout.CENTER);
-        return section;
+        insightsContainer.revalidate();
+        insightsContainer.repaint();
     }
 
     private JPanel createInsightItem(String heading, String desc, String buttonText, Runnable action) {
-        JPanel item = new JPanel(new BorderLayout(8, 4));
-        item.setBackground(ThemeManager.isDark() ? new Color(20, 24, 36) : Color.WHITE);
-        item.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createLineBorder(ThemeManager.getBorderColor(), 1),
-                new EmptyBorder(8, 12, 8, 12)
-        ));
+        ThemedCardPanel item = new ThemedCardPanel(CardVariant.INSIGHT_ITEM, new BorderLayout(8, 4));
+        item.setBorder(new EmptyBorder(8, 12, 8, 12));
 
         JPanel textBlock = new JPanel();
         textBlock.setLayout(new BoxLayout(textBlock, BoxLayout.Y_AXIS));
@@ -465,14 +551,12 @@ public class DashboardPanel extends JPanel {
 
         JPanel sHeader = new JPanel(new BorderLayout());
         sHeader.setOpaque(false);
-        JLabel sTitle = new JLabel("Largest Tables by Storage Footprint");
+        JLabel sTitle = trackPrimaryLabel(new JLabel("Largest Tables by Storage Footprint"));
         sTitle.setFont(ThemeManager.getUiFont(Font.BOLD, 13));
-        sTitle.setForeground(ThemeManager.getTextColor());
         sHeader.add(sTitle, BorderLayout.WEST);
 
-        JLabel sSub = new JLabel("Double-click to Browse");
+        JLabel sSub = trackMutedLabel(new JLabel("Double-click to Browse"));
         sSub.setFont(ThemeManager.getUiFont(Font.PLAIN, 10));
-        sSub.setForeground(ThemeManager.getMutedTextColor());
         sHeader.add(sSub, BorderLayout.EAST);
         storageInner.add(sHeader, BorderLayout.NORTH);
 
@@ -493,14 +577,12 @@ public class DashboardPanel extends JPanel {
 
         JPanel lHeader = new JPanel(new BorderLayout());
         lHeader.setOpaque(false);
-        JLabel lTitle = new JLabel("Executive Studio Launchpad");
+        JLabel lTitle = trackPrimaryLabel(new JLabel("Executive Studio Launchpad"));
         lTitle.setFont(ThemeManager.getUiFont(Font.BOLD, 13));
-        lTitle.setForeground(ThemeManager.getTextColor());
         lHeader.add(lTitle, BorderLayout.WEST);
 
-        JLabel lSub = new JLabel("Quick Workbenches");
+        JLabel lSub = trackMutedLabel(new JLabel("Quick Workbenches"));
         lSub.setFont(ThemeManager.getUiFont(Font.PLAIN, 10));
-        lSub.setForeground(ThemeManager.getMutedTextColor());
         lHeader.add(lSub, BorderLayout.EAST);
         launchpadInner.add(lHeader, BorderLayout.NORTH);
 
@@ -589,28 +671,23 @@ public class DashboardPanel extends JPanel {
     }
 
     private JPanel createLaunchTile(String title, String desc, UiIconFactory.IconType iconType, Runnable action) {
-        JPanel tile = new JPanel(new BorderLayout(6, 4));
-        tile.setBackground(ThemeManager.isDark() ? new Color(28, 33, 48) : new Color(245, 247, 250));
-        tile.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createLineBorder(ThemeManager.getBorderColor(), 1),
-                new EmptyBorder(8, 10, 8, 10)
-        ));
+        ThemedCardPanel tile = new ThemedCardPanel(CardVariant.LAUNCH_TILE, new BorderLayout(6, 4));
+        tile.setBorder(new EmptyBorder(8, 10, 8, 10));
         tile.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
 
         JLabel icon = new JLabel(UiIconFactory.getIcon(iconType, 16, ThemeManager.getAccentColor()));
+        accentIcons.add(Map.entry(icon, iconType));
         tile.add(icon, BorderLayout.WEST);
 
         JPanel text = new JPanel();
         text.setLayout(new BoxLayout(text, BoxLayout.Y_AXIS));
         text.setOpaque(false);
 
-        JLabel t = new JLabel(title);
+        JLabel t = trackPrimaryLabel(new JLabel(title));
         t.setFont(ThemeManager.getUiFont(Font.BOLD, 11));
-        t.setForeground(ThemeManager.getTextColor());
 
-        JLabel d = new JLabel(desc);
+        JLabel d = trackMutedLabel(new JLabel(desc));
         d.setFont(ThemeManager.getUiFont(Font.PLAIN, 10));
-        d.setForeground(ThemeManager.getMutedTextColor());
 
         text.add(t);
         text.add(d);
@@ -624,12 +701,12 @@ public class DashboardPanel extends JPanel {
 
             @Override
             public void mouseEntered(MouseEvent e) {
-                tile.setBackground(ThemeManager.isDark() ? new Color(38, 45, 65) : new Color(235, 240, 248));
+                tile.setHovered(true);
             }
 
             @Override
             public void mouseExited(MouseEvent e) {
-                tile.setBackground(ThemeManager.isDark() ? new Color(28, 33, 48) : new Color(245, 247, 250));
+                tile.setHovered(false);
             }
         });
 
@@ -648,14 +725,12 @@ public class DashboardPanel extends JPanel {
         JPanel header = new JPanel(new BorderLayout());
         header.setOpaque(false);
 
-        JLabel title = new JLabel("Recent Query Execution Activity");
+        JLabel title = trackPrimaryLabel(new JLabel("Recent Query Execution Activity"));
         title.setFont(ThemeManager.getUiFont(Font.BOLD, 13));
-        title.setForeground(ThemeManager.getTextColor());
         header.add(title, BorderLayout.WEST);
 
-        JLabel sub = new JLabel("Real-Time Execution Telemetry");
+        JLabel sub = trackMutedLabel(new JLabel("Real-Time Execution Telemetry"));
         sub.setFont(ThemeManager.getUiFont(Font.PLAIN, 10));
-        sub.setForeground(ThemeManager.getMutedTextColor());
         header.add(sub, BorderLayout.EAST);
         inner.add(header, BorderLayout.NORTH);
 
@@ -753,9 +828,10 @@ public class DashboardPanel extends JPanel {
 
         boolean connected = dbManager.isConnected();
         if (!connected) {
+            lastMissingPks = -1;
             dbNameLabel.setText("Database Overview (Offline)");
             connStatusPill.setText("Offline");
-            connStatusPill.setForeground(Color.GRAY);
+            connStatusPill.setForeground(ThemeManager.getMutedTextColor());
             connDetailsLabel.setText("No active database session • Connect to view live telemetry");
             healthDial.setScore(0);
             return;
@@ -944,6 +1020,7 @@ public class DashboardPanel extends JPanel {
     }
 
     private void updateActionableInsights(int missingPks) {
+        lastMissingPks = missingPks;
         insightsContainer.removeAll();
 
         if (missingPks > 0) {
@@ -1026,7 +1103,7 @@ public class DashboardPanel extends JPanel {
             int h = getHeight();
 
             // Background pill (glass-aware)
-            com.dbtool.ui.components.GlassSurfacePainter.paintGlassCard(g2, 0, 2, getWidth() - 2, h - 4, 12);
+            com.dbtool.ui.components.GlassSurfacePainter.paintGlassCard(g2, this, 0, 2, getWidth() - 2, h - 4, 12);
 
             // Ring gauge on the left
             int dialSize = 34;
@@ -1065,6 +1142,101 @@ public class DashboardPanel extends JPanel {
             g2.drawString(status, tx, dialY + 26);
 
             g2.dispose();
+        }
+    }
+
+    // ==========================================
+    // DYNAMIC THEME-AWARE DASHBOARD CARD SURFACE
+    // ==========================================
+    private enum CardVariant {
+        PRIMARY,
+        HERO,
+        INSIGHT_SECTION,
+        INSIGHT_ITEM,
+        LAUNCH_TILE
+    }
+
+    private static class ThemedCardPanel extends JPanel {
+        private final CardVariant variant;
+        private boolean hovered = false;
+
+        public ThemedCardPanel(CardVariant variant, LayoutManager layout) {
+            super(layout);
+            this.variant = variant;
+            setOpaque(false);
+        }
+
+        public void setHovered(boolean hovered) {
+            if (this.hovered != hovered) {
+                this.hovered = hovered;
+                repaint();
+            }
+        }
+
+        @Override
+        protected void paintComponent(Graphics g) {
+            super.paintComponent(g);
+            int w = getWidth();
+            int h = getHeight();
+            if (w <= 2 || h <= 2) return;
+
+            Graphics2D g2 = (Graphics2D) g.create();
+            try {
+                g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                boolean dark = ThemeManager.isDarkMode();
+                double arc = ThemeManager.isGlassTheme() ? 12.0 : 10.0;
+                RoundRectangle2D.Double shape = new RoundRectangle2D.Double(0.5, 0.5, w - 1.0, h - 1.0, arc, arc);
+
+                if (ThemeManager.isGlassTheme()) {
+                    com.dbtool.ui.components.GlassSurfacePainter.paintGlassCard(g2, this, 0.5, 0.5, w - 1.0, h - 1.0, arc);
+                    if (variant == CardVariant.INSIGHT_SECTION) {
+                        g2.setColor(new Color(245, 158, 11, dark ? 16 : 24));
+                        g2.fill(shape);
+                        g2.setColor(new Color(245, 158, 11, dark ? 95 : 145));
+                        g2.draw(shape);
+                    } else if (variant == CardVariant.LAUNCH_TILE && hovered) {
+                        Color acc = ThemeManager.getAccentColor();
+                        g2.setColor(new Color(acc.getRed(), acc.getGreen(), acc.getBlue(), dark ? 34 : 26));
+                        g2.fill(shape);
+                        g2.setColor(acc);
+                        g2.draw(shape);
+                    }
+                } else {
+                    Color fill;
+                    switch (variant) {
+                        case HERO:
+                            fill = dark ? new Color(24, 28, 42) : Color.WHITE;
+                            break;
+                        case INSIGHT_SECTION:
+                            fill = dark ? new Color(26, 30, 44) : new Color(255, 251, 235);
+                            break;
+                        case INSIGHT_ITEM:
+                            fill = dark ? new Color(20, 24, 36) : Color.WHITE;
+                            break;
+                        case LAUNCH_TILE:
+                            if (hovered) {
+                                fill = dark ? new Color(38, 45, 65) : new Color(235, 243, 255);
+                            } else {
+                                fill = dark ? new Color(28, 33, 48) : new Color(248, 250, 252);
+                            }
+                            break;
+                        case PRIMARY:
+                        default:
+                            fill = dark ? new Color(24, 28, 40) : Color.WHITE;
+                            break;
+                    }
+                    g2.setColor(fill);
+                    g2.fill(shape);
+
+                    Color borderCol = (variant == CardVariant.INSIGHT_SECTION)
+                            ? new Color(245, 158, 11, dark ? 90 : 145)
+                            : ThemeManager.getBorderColor();
+                    g2.setColor(borderCol);
+                    g2.draw(shape);
+                }
+            } finally {
+                g2.dispose();
+            }
         }
     }
 }

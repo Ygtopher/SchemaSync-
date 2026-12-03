@@ -32,7 +32,7 @@ import com.dbtool.session.SessionManager;
 import com.dbtool.ui.components.SessionTabBar;
 
 public class Main extends JFrame {
-    public static final String APP_VERSION = "2.4.21";
+    public static final String APP_VERSION = "2.4.22";
     private JTabbedPane tabbedPane;
     private com.dbtool.panels.MultiTabContainer<BrowseTab> browseTabContainer;
     private com.dbtool.panels.MultiTabContainer<VisualJoinTab> joinTabContainer;
@@ -1220,7 +1220,7 @@ public class Main extends JFrame {
                 super.paintComponent(g);
                 Graphics2D g2 = (Graphics2D) g.create();
                 try {
-                    com.dbtool.ui.components.GlassSurfacePainter.paintHeaderBar(g2, getWidth(), getHeight());
+                    com.dbtool.ui.components.GlassSurfacePainter.paintHeaderBar(g2, this, getWidth(), getHeight());
                 } finally {
                     g2.dispose();
                 }
@@ -2010,6 +2010,7 @@ public class Main extends JFrame {
             addWindowListener(new java.awt.event.WindowAdapter() {
                 @Override
                 public void windowClosing(java.awt.event.WindowEvent e) {
+                    com.dbtool.util.ThemeManager.savePreferences();
                     com.dbtool.util.AppUsageTracker.flushSessionUptime();
                     if (sqlEditorPanel != null) {
                         sqlEditorPanel.saveEditorDraft();
@@ -2031,6 +2032,18 @@ public class Main extends JFrame {
                 }
             });
         }
+
+        // Sync Windows 11 DWM backdrop & immersive dark/light titlebar once native HWND exists
+        addWindowListener(new java.awt.event.WindowAdapter() {
+            @Override
+            public void windowOpened(java.awt.event.WindowEvent e) {
+                com.dbtool.util.WindowsDwmBackdrop.applyToWindow(
+                        Main.this,
+                        com.dbtool.util.ThemeManager.getGlassStyle(),
+                        com.dbtool.util.ThemeManager.isDarkMode()
+                );
+            }
+        });
 
         // Background update check after startup (quietly, 3.5 seconds delay)
         javax.swing.Timer startupUpdateTimer = new javax.swing.Timer(3500, e -> {

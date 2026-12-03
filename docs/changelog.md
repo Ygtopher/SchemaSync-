@@ -1,8 +1,35 @@
 # SchemaSync Changelog & Version History
 
-**Current Version:** 2.4.21  
+**Current Version:** 2.4.22  
 **Author:** NSENGIYUMVA Christophe  
 *Copyright © 2026 NSENGIYUMVA Christophe. All rights reserved.*
+
+---
+
+## [v2.4.22] - 2026-12-03
+### Transparent Frosted Glass Themes (Dark & Light), Remembered Themes & Light-Theme Fixes
+
+#### 🪟 New: Transparent Frosted Glass (Dark & Light)
+- **Two new themes** in `🎨 Theme ▾ → ✨ Glass & Frosted Effects`: **🪟 Transparent Frosted Glass (Dark)** and **🪟 Transparent Frosted Glass (Light)**.
+- **See-through window:** on Windows, SchemaSync can now be partly transparent so you can see your desktop and other windows behind it. Window snapping and resizing keep working normally.
+- **New submenu `🪟 Transparency & Glass Backdrop`:**
+  - **See-Through Window Opacity:** 75% / 82% / 88% (default) / 94% / 100%.
+  - **🌌 Frosted Wallpaper Blur Backdrop:** shows a blurred image behind the header, status bar and Dashboard cards and chart, while text and tables stay sharp.
+  - **🖼️ Choose Custom Backdrop Image...** (PNG, JPG, BMP, WEBP) and **🖥️ Use Desktop Wallpaper / Scenic (Auto)**.
+- **Backdrop image source, in order:** your custom image → your current Windows desktop wallpaper → a built-in scene (starry night mountains for Dark, alpine sky for Light).
+- Picking an opacity below 100% or a custom image while on a normal theme switches you to the matching Transparent Frosted Glass theme.
+
+#### 💾 Themes Are Remembered After Restart
+- Your theme, interface zoom, window opacity, backdrop on/off and custom image are saved and applied automatically the next time you open SchemaSync.
+- On Windows 11, the dark/light title bar and backdrop are applied as soon as the window opens.
+
+#### 🎨 Light Theme Fixes
+- **Dashboard in every light theme:** the overview header, KPI cards, insights, storage meters, launchpad tiles, recent queries and the throughput chart (filter buttons and the 4 metric cards) now switch to light surfaces instead of staying dark.
+- **No more white panels in dark themes:** switching from a Light Glass theme to a dark theme (or from a Dark Glass theme to a light one) no longer leaves white panels, buttons, sidebar or tabs behind.
+- Custom panels now update after the rest of the interface refreshes, so their theme colours are no longer overwritten.
+
+#### 🧪 Tests
+- New `ThemeManagerTest` cases cover: switching between Glass and standard themes without leftover colours, theme and zoom surviving a restart, the Dashboard staying light in all four light themes, and Transparent Frosted Glass opacity, custom image, blur and saved settings.
 
 ---
 
