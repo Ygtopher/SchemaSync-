@@ -970,7 +970,7 @@ public class DualDatabaseComparePanel extends JPanel {
         tbTabs.add(btnDuplicateTab);
 
         btnCloseAllTabs.setToolTipText("Close all open data comparison tabs");
-        btnCloseAllTabs.addActionListener(e -> closeAllDataCompareTabs());
+        btnCloseAllTabs.addActionListener(e -> confirmAndCloseAllDataCompareTabs());
         tbTabs.add(btnCloseAllTabs);
 
         tbTabs.add(Box.createHorizontalGlue());
@@ -1042,7 +1042,7 @@ public class DualDatabaseComparePanel extends JPanel {
             }
         });
         JMenuItem mCloseAll = new JMenuItem("Close All Tabs");
-        mCloseAll.addActionListener(e -> closeAllDataCompareTabs());
+        mCloseAll.addActionListener(e -> confirmAndCloseAllDataCompareTabs());
         tabMenu.add(mClose);
         tabMenu.add(mCloseOthers);
         tabMenu.addSeparator();
@@ -1085,6 +1085,20 @@ public class DualDatabaseComparePanel extends JPanel {
             dataTabCounter = 0;
         }
         updateDataCompareEmptyState();
+    }
+
+    public void confirmAndCloseAllDataCompareTabs() {
+        if (dataCompareTabs.isEmpty()) return;
+        int confirm = JOptionPane.showConfirmDialog(
+                this,
+                "Are you sure you want to close all " + dataCompareTabs.size() + " open Data Comparison tab(s)?",
+                "Confirm Close All",
+                JOptionPane.YES_NO_OPTION,
+                JOptionPane.WARNING_MESSAGE
+        );
+        if (confirm == JOptionPane.YES_OPTION) {
+            closeAllDataCompareTabs();
+        }
     }
 
     public void closeAllDataCompareTabs() {

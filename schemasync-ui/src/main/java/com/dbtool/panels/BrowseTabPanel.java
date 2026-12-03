@@ -47,6 +47,7 @@ import java.util.List;
     private String lastBrowseBaseQuery = "";
     private JCheckBox browseDistinctCheckbox = new JCheckBox("Distinct");
     private boolean suppressTableChangeReset = false;
+    private volatile int clearGeneration = 0;
 
     private JPanel createBrowsePanel() {
             JPanel panel = new JPanel(new BorderLayout());
@@ -2007,11 +2008,16 @@ import java.util.List;
         final int currentLimit = fetchLimit;
         final Integer finalUserLimit = userLimit;
         final DatabaseManager targetDb = mainFrame.getDbManager();
+        final int fetchGen = clearGeneration;
 
         com.dbtool.core.concurrency.TaskCoordinator.shared().submitRunnable("Browse Fetch", () -> {
             try {
                 final DefaultTableModel model = targetDb.executeQuery(finalQuery);
                 SwingUtilities.invokeLater(() -> {
+                    if (fetchGen != clearGeneration) {
+                        isBrowseLoading = false;
+                        return;
+                    }
                     if (append) {
                         if (browseTable.getModel() instanceof DefaultTableModel
                                 && browseTable.getModel().getColumnCount() == model.getColumnCount()) {
@@ -2152,6 +2158,49 @@ import java.util.List;
             setLayout(new BorderLayout());
             add(createBrowsePanel(), BorderLayout.CENTER);
         }
+        public JTable getBrowseTable() {
+            return browseTable;
+        }
+
+        public void clearData() {
+            clearGeneration++;
+            suppressTableChangeReset = true;
+            try {
+                browseTableDropdown.setAllItems(Collections.emptyList());
+            } finally {
+                suppressTableChangeReset = false;
+            }
+            currentSelectedColumns.clear();
+            selectColsButton.setText("Columns (All)");
+            browseWherePanels.clear();
+            browseWhereContainer.removeAll();
+            browseOrderByPanels.clear();
+            browseOrderByContainer.removeAll();
+            browseAggregatePanels.clear();
+            browseAggregateContainer.removeAll();
+            browseGroupByPanels.clear();
+            browseGroupByContainer.removeAll();
+            browseHavingPanels.clear();
+            browseHavingContainer.removeAll();
+            browseWindowFuncPanels.clear();
+            browseWindowFuncContainer.removeAll();
+
+            lastExecutedBrowseQuery = "";
+            lastBrowseBaseQuery = "";
+            browseCurrentOffset = 0;
+            browseHasMore = false;
+            isBrowseLoading = false;
+            browseRowCountLabel.setText("");
+            browseTable.setModel(new DefaultTableModel());
+
+            browseWhereContainer.revalidate(); browseWhereContainer.repaint();
+            browseOrderByContainer.revalidate(); browseOrderByContainer.repaint();
+            browseAggregateContainer.revalidate(); browseAggregateContainer.repaint();
+            browseGroupByContainer.revalidate(); browseGroupByContainer.repaint();
+            browseHavingContainer.revalidate(); browseHavingContainer.repaint();
+            browseWindowFuncContainer.revalidate(); browseWindowFuncContainer.repaint();
+        }
+
         public void refreshTables() {
             Object sel = browseTableDropdown.getSelectedItem();
             suppressTableChangeReset = true;

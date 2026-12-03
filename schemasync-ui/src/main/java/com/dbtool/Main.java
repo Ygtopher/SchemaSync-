@@ -32,7 +32,7 @@ import com.dbtool.session.SessionManager;
 import com.dbtool.ui.components.SessionTabBar;
 
 public class Main extends JFrame {
-    public static final String APP_VERSION = "2.4.18";
+    public static final String APP_VERSION = "2.4.19";
     private JTabbedPane tabbedPane;
     private com.dbtool.panels.MultiTabContainer<BrowseTab> browseTabContainer;
     private com.dbtool.panels.MultiTabContainer<VisualJoinTab> joinTabContainer;
@@ -952,11 +952,14 @@ public class Main extends JFrame {
 
     public void detachSession(DatabaseSession session) {
         SessionManager.getInstance().detachSession(session, this);
-        // If we just detached the currently active session in Main, switch Main to another attached session if available
+        // If we just detached the currently active session in Main, switch Main to another attached session or clear Main
         if (session != null && session.equals(this.activeSession)) {
             DatabaseSession next = SessionManager.getInstance().getActiveSession();
             if (next != null && !next.isDetached()) {
                 activateSession(next);
+            } else {
+                this.activeSession = null;
+                clearMainWindowDisconnectedUI();
             }
         }
         if (sessionTabBar != null) {
@@ -967,12 +970,16 @@ public class Main extends JFrame {
     public void closeSession(DatabaseSession session) {
         disposeSessionWorkspace(session);
         SessionManager.getInstance().closeSession(session);
-        if (SessionManager.getInstance().getAllSessions().isEmpty()) {
-            disconnectDatabase();
+        List<DatabaseSession> attached = SessionManager.getInstance().getAttachedSessions();
+        if (attached.isEmpty()) {
+            this.activeSession = null;
+            clearMainWindowDisconnectedUI();
         } else {
             DatabaseSession next = SessionManager.getInstance().getActiveSession();
-            if (next != null) {
+            if (next != null && !next.isDetached()) {
                 activateSession(next);
+            } else {
+                activateSession(attached.get(0));
             }
         }
     }
@@ -2804,53 +2811,63 @@ public class Main extends JFrame {
             dbManager.clearCache();
         }
         
-        List<DatabaseSession> remaining = SessionManager.getInstance().getAllSessions();
-        if (remaining.isEmpty()) {
+        List<DatabaseSession> attached = SessionManager.getInstance().getAttachedSessions();
+        if (attached.isEmpty()) {
+            clearMainWindowDisconnectedUI();
+        } else {
+            DatabaseSession next = SessionManager.getInstance().getActiveSession();
+            if (next != null && !next.isDetached()) {
+                activateSession(next);
+            } else {
+                activateSession(attached.get(0));
+            }
+        }
+    }
+
+    private void clearMainWindowDisconnectedUI() {
+        if (SessionManager.getInstance().getAllSessions().isEmpty()) {
             for (SessionWorkspace ws : sessionWorkspaces.values()) {
                 if (ws.sqlEditorPanel != null && ws.sqlEditorPanel != this.sqlEditorPanel) {
                     ws.sqlEditorPanel.disposeSessionResources();
                 }
             }
             sessionWorkspaces.clear();
-            loadedTables.clear();
-            
-            if (browseTabContainer != null) {
-                for (BrowseTab tab : browseTabContainer.getTabs()) {
-                    tab.refreshTables();
-                }
-            }
-            if (joinTabContainer != null) {
-                for (VisualJoinTab tab : joinTabContainer.getTabs()) {
-                    tab.refreshTables();
-                    tab.clearJoins();
-                }
-            }
-            
-            schemaPanel.refresh();
-            if (erDiagramPanel != null) erDiagramPanel.refresh(null, null);
-            if (dashboardPanel != null) dashboardPanel.refresh();
-            tableComparePanel.refreshTables();
-            if (dataOpsPanel != null) dataOpsPanel.refreshTables();
-            
-            statusLabel.setText("Disconnected");
-            statusLabel.setForeground(java.awt.Color.BLACK);
-            
-            loadDbButton.setEnabled(true);
-            loadDbButton.setVisible(true);
-            connectExistingBtn.setEnabled(true);
-            connectExistingBtn.setVisible(true);
-            sandboxBtn.setEnabled(true);
-            sandboxBtn.setVisible(true);
-            seedSampleBtn.setVisible(false);
-            disconnectDbButton.setVisible(false);
-            exportDbBtn.setVisible(false);
-            updateConnectionPill();
-        } else {
-            DatabaseSession next = SessionManager.getInstance().getActiveSession();
-            if (next != null) {
-                activateSession(next);
+        }
+        loadedTables.clear();
+
+        if (browseTabContainer != null) {
+            for (BrowseTab tab : browseTabContainer.getTabs()) {
+                tab.clearData();
             }
         }
+        if (joinTabContainer != null) {
+            for (VisualJoinTab tab : joinTabContainer.getTabs()) {
+                tab.clearData();
+            }
+        }
+        if (sqlEditorPanel != null) {
+            sqlEditorPanel.clearResults();
+        }
+
+        if (schemaPanel != null) schemaPanel.refresh();
+        if (erDiagramPanel != null) erDiagramPanel.refresh(null, null);
+        if (dashboardPanel != null) dashboardPanel.refresh();
+        if (tableComparePanel != null) tableComparePanel.refreshTables();
+        if (dataOpsPanel != null) dataOpsPanel.refreshTables();
+
+        statusLabel.setText("Disconnected");
+        statusLabel.setForeground(java.awt.Color.BLACK);
+
+        loadDbButton.setEnabled(true);
+        loadDbButton.setVisible(true);
+        connectExistingBtn.setEnabled(true);
+        connectExistingBtn.setVisible(true);
+        sandboxBtn.setEnabled(true);
+        sandboxBtn.setVisible(true);
+        seedSampleBtn.setVisible(false);
+        disconnectDbButton.setVisible(false);
+        exportDbBtn.setVisible(false);
+        updateConnectionPill();
     }
 
 

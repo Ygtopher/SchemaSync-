@@ -38,7 +38,7 @@ public class MultiTabContainer<T extends JPanel> extends JPanel {
 
         closeAllBtn = new JButton("✕ Close All");
         closeAllBtn.setToolTipText("Close all open " + baseTitle + " tabs");
-        closeAllBtn.addActionListener(e -> clearAllTabs());
+        closeAllBtn.addActionListener(e -> confirmAndClearAllTabs());
         topPanel.add(closeAllBtn);
 
         buildEmptyStatePanel();
@@ -138,7 +138,7 @@ public class MultiTabContainer<T extends JPanel> extends JPanel {
         JMenuItem mCloseOthers = new JMenuItem("Close Other Tabs");
         mCloseOthers.addActionListener(e -> closeOtherTabs(newPanel));
         JMenuItem mCloseAll = new JMenuItem("Close All Tabs");
-        mCloseAll.addActionListener(e -> clearAllTabs());
+        mCloseAll.addActionListener(e -> confirmAndClearAllTabs());
         tabMenu.add(mClose);
         tabMenu.add(mCloseOthers);
         tabMenu.addSeparator();
@@ -234,6 +234,20 @@ public class MultiTabContainer<T extends JPanel> extends JPanel {
     public void setSelectedIndex(int idx) {
         if (idx >= 0 && idx < tabbedPane.getTabCount()) {
             tabbedPane.setSelectedIndex(idx);
+        }
+    }
+
+    public void confirmAndClearAllTabs() {
+        if (tabs.isEmpty()) return;
+        int confirm = JOptionPane.showConfirmDialog(
+                this,
+                "Are you sure you want to close all " + tabs.size() + " open " + baseTitle + " tab(s)?",
+                "Confirm Close All",
+                JOptionPane.YES_NO_OPTION,
+                JOptionPane.WARNING_MESSAGE
+        );
+        if (confirm == JOptionPane.YES_OPTION) {
+            clearAllTabs();
         }
     }
 

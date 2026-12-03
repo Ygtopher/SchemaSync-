@@ -39,7 +39,19 @@ public class SshTerminalPanel extends JPanel {
 
         JButton closeAllBtn = new JButton("✕ Close All");
         closeAllBtn.setToolTipText("Close all open SSH terminal tabs");
-        closeAllBtn.addActionListener(e -> closeAllSessions());
+        closeAllBtn.addActionListener(e -> {
+            if (tabbedPane.getTabCount() == 0) return;
+            int confirm = JOptionPane.showConfirmDialog(
+                    this,
+                    "Are you sure you want to close all " + tabbedPane.getTabCount() + " open SSH terminal tab(s)?",
+                    "Confirm Close All",
+                    JOptionPane.YES_NO_OPTION,
+                    JOptionPane.WARNING_MESSAGE
+            );
+            if (confirm == JOptionPane.YES_OPTION) {
+                closeAllSessions();
+            }
+        });
         topBar.add(closeAllBtn);
 
         JLabel hintLabel = new JLabel(" | Connect to multiple servers or the same server simultaneously (use 🗗 to detach)");

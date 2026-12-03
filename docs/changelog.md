@@ -1,8 +1,32 @@
 # SchemaSync Changelog & Version History
 
-**Current Version:** 2.4.18  
+**Current Version:** 2.4.19  
 **Author:** NSENGIYUMVA Christophe  
 *Copyright © 2026 NSENGIYUMVA Christophe. All rights reserved.*
+
+---
+
+## [v2.4.19] - 2026-12-03
+### Confirmation Safeguards on All "Close All" Buttons & Full Data Cleanup on Database Disconnect
+
+#### 🛡️ Safety & UX Safeguard: Confirm Before "Close All" (`MultiTabContainer`, `DualDatabaseComparePanel`, `SshTerminalPanel`, `SqlEditorPanel`)
+* **Accidental-Click Protection:** Added a **Confirm Close All** (`Yes / No` warning dialog showing the exact number of open tabs) to every **`✕ Close All`** button and **`Close All Tabs`** right-click context menu item across:
+  * **Browse & Search** & **Visual Join Builder** (`MultiTabContainer.confirmAndClearAllTabs`) — programmatic restores (`clearAllTabs`) remain silent.
+  * **Dual DB Compare** (`DualDatabaseComparePanel.confirmAndCloseAllDataCompareTabs`).
+  * **SSH / Server Terminals** (`SshTerminalPanel`).
+  * **SQL Editor Result Tabs** (`SqlEditorPanel`).
+
+#### 🧹 Security & Clean-State Fix: Clear All Displayed Data on Disconnect (`Main`, `BrowseTabPanel`, `VisualJoinTabPanel`, `SqlEditorPanel`)
+* **Root Cause Fixed:** Disconnecting from the last open database previously cleared the header status pill and Schema tree, but left stale database rows, columns, and row-count labels visible in the **Browse & Search** table, **Visual Join Builder** grid, and **SQL Editor** result tabs.
+* **Complete UI Data Wipe (`clearMainWindowDisconnectedUI`):**
+  * **`BrowseTabPanel.clearData()`:** Empties `browseTable` (`new DefaultTableModel()`), clears the row-count label (`(200+ rows)`), clears table selection, `WHERE`/`ORDER BY`/`GROUP BY`/`HAVING`/`AGGREGATE`/`WINDOW` clauses, and resets pagination state.
+  * **Async Fetch Race Protection (`clearGeneration`):** Guards `BrowseTabPanel.fetchBrowseData()` so any late in-flight background query completing after disconnect is discarded and can never repopulate the cleared table.
+  * **`VisualJoinTabPanel.clearData()` & `SqlEditorPanel.clearResults()`:** Empties join results/clauses and closes all executed SQL result tabs cleanly.
+  * Triggered consistently across `disconnectDatabase()`, `closeSession()`, and `detachSession()` whenever no attached sessions remain in the main window.
+
+#### 🔧 CI Maintenance & Automated Tests (`ci.yml`, `SessionWorkspaceIsolationTest`)
+* Upgraded `actions/checkout` and `actions/setup-java` to `v5` in `.github/workflows/ci.yml` to resolve Node.js 20 / `setup-java v4` deprecation warnings.
+* Added `testDisconnectClearsBrowseTableDataAndFilters` verifying that disconnecting clears all rows, columns, and active `WHERE` filters from the Browse table.
 
 ---
 

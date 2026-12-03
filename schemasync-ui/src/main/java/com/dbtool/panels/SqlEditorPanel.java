@@ -99,6 +99,14 @@ public class SqlEditorPanel extends JPanel {
         }
     }
 
+    public void clearResults() {
+        resultTabs.removeAll();
+        resultTabs.revalidate();
+        resultTabs.repaint();
+        statusLabel.setText("Disconnected.");
+        closePinnedConnectionQuietly();
+    }
+
     public void disposeSessionResources() {
         draftSaveTimer.stop();
         closePinnedConnectionQuietly();
@@ -1758,7 +1766,19 @@ public class SqlEditorPanel extends JPanel {
             }
         });
         JMenuItem mCloseAll = new JMenuItem("Close All Result Tabs");
-        mCloseAll.addActionListener(e -> resultTabs.removeAll());
+        mCloseAll.addActionListener(e -> {
+            if (resultTabs.getTabCount() == 0) return;
+            int confirm = JOptionPane.showConfirmDialog(
+                    this,
+                    "Are you sure you want to close all " + resultTabs.getTabCount() + " result tab(s)?",
+                    "Confirm Close All",
+                    JOptionPane.YES_NO_OPTION,
+                    JOptionPane.WARNING_MESSAGE
+            );
+            if (confirm == JOptionPane.YES_OPTION) {
+                resultTabs.removeAll();
+            }
+        });
         tabMenu.add(mClose);
         tabMenu.add(mCloseOthers);
         tabMenu.addSeparator();

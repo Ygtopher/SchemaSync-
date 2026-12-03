@@ -1670,6 +1670,27 @@ import java.util.List;
             }
         }
 
+        public void clearData() {
+            suppressBaseTableReset = true;
+            try {
+                baseTableDropdown.setAllItems(Collections.emptyList());
+            } finally {
+                suppressBaseTableReset = false;
+            }
+            clearJoins();
+            whereContainer.removeAll();
+            wherePanels.clear();
+            whereContainer.revalidate();
+            whereContainer.repaint();
+            joinOrderByContainer.removeAll();
+            joinOrderByPanels.clear();
+            joinOrderByContainer.revalidate();
+            joinOrderByContainer.repaint();
+            joinSelectedColumns.clear();
+            joinSelectColsButton.setText("Columns (All)");
+            joinResultTable.setModel(new DefaultTableModel());
+        }
+
         public void clearJoins() {
             implicitTablesContainer.removeAll();
             implicitTablePanels.clear();

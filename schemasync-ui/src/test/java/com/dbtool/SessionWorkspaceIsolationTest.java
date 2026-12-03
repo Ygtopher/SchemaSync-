@@ -189,4 +189,55 @@ public class SessionWorkspaceIsolationTest {
             fail("Detach/reattach workspace preservation failed", failure.get());
         }
     }
+
+    @Test
+    void testDisconnectClearsBrowseTableDataAndFilters() throws Exception {
+        DatabaseManager db1 = new DatabaseManager();
+        db1.connection = DriverManager.getConnection("jdbc:sqlite::memory:");
+        try (Statement st = db1.connection.createStatement()) {
+            st.execute("CREATE TABLE ad_cli (id_client INTEGER PRIMARY KEY, nom TEXT)");
+            st.execute("INSERT INTO ad_cli VALUES (1924, 'Alice'), (1919, 'Bob')");
+        }
+
+        AtomicReference<Throwable> failure = new AtomicReference<>();
+
+        SwingUtilities.invokeAndWait(() -> {
+            try {
+                SessionManager.getInstance().closeAllSessions();
+                mainWindow = new Main();
+
+                DatabaseSession s1 = SessionManager.getInstance().registerSession("acb_gicumbi", "SQLITE", db1);
+                mainWindow.activateSession(s1);
+
+                Main.BrowseTab browse1 = mainWindow.getBrowseTabContainer().getActiveTab();
+                assertNotNull(browse1);
+                browse1.setBrowseTableDropdownValue("ad_cli");
+                browse1.addBrowseWhereRow();
+                // Populate table model directly to simulate loaded rows
+                javax.swing.table.DefaultTableModel populated = new javax.swing.table.DefaultTableModel(
+                        new Object[][]{{1924, "Alice"}, {1919, "Bob"}},
+                        new String[]{"id_client", "nom"}
+                );
+                browse1.getBrowseTable().setModel(populated);
+                assertEquals(2, browse1.getBrowseTable().getRowCount());
+                assertEquals(2, browse1.getBrowseTable().getColumnCount());
+
+                // Disconnect / close the only session -> all table rows, columns, and filters must be cleared!
+                mainWindow.closeSession(s1);
+
+                assertEquals(0, browse1.getBrowseTable().getRowCount(),
+                        "Disconnecting database must clear all rows from the Browse table");
+                assertEquals(0, browse1.getBrowseTable().getColumnCount(),
+                        "Disconnecting database must clear all columns from the Browse table");
+                assertEquals(0, browse1.captureBrowseState().wheres.size(),
+                        "Disconnecting database must clear Browse WHERE filters");
+            } catch (Throwable t) {
+                failure.set(t);
+            }
+        });
+
+        if (failure.get() != null) {
+            fail("Disconnect data clearing check failed", failure.get());
+        }
+    }
 }
