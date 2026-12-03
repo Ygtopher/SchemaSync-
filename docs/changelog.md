@@ -1,8 +1,28 @@
 # SchemaSync Changelog & Version History
 
-**Current Version:** 2.4.16  
+**Current Version:** 2.4.17  
 **Author:** NSENGIYUMVA Christophe  
 *Copyright © 2026 NSENGIYUMVA Christophe. All rights reserved.*
+
+---
+
+## [v2.4.17] - 2026-12-03
+### Per-Session Live Workspace Preservation Across Multi-Database Tabs
+
+#### ✨ Bug Fix & Architecture Upgrade: Isolated Per-Database Workspaces (`Main`, `SqlEditorPanel`, `SessionManager`)
+* **Root Cause Fixed:** Previously, all open database tabs in the top session bar (e.g., `acb_gicumbi` and `Sandbox (In-Memory)`) shared a single `Browse & Search` container, a single `Visual Join Builder` container, and a single `SQL Editor` panel. Connecting to a second database and switching back triggered `populateTablesUI()` → `refreshTables()`, which cleared the previous database's selected table, `WHERE` filters, SQL queries, and loaded result grids.
+* **Live Per-Session `SessionWorkspace` Swapping:**
+  * Each connected `DatabaseSession` now maintains its own independent live **`Browse & Search`** sub-tabs (table selection, `WHERE` / `ORDER BY` / `GROUP BY` / `HAVING` / column filters, and already-loaded result rows), **`Visual Join Builder`** sub-tabs, **`SQL Editor`** scratchpads (queries + executed result grids), and active main tab index.
+  * Switching between open database tabs restores each session's exact live workspace in **0ms** without wiping or resetting any query, filter, or result grid.
+  * The first connected session adopts any initial draft query typed before connecting; additional database connections start with a clean SQL editor so they never overwrite another session's queries.
+  * Closing a database session cleanly disposes its workspace resources (`disposeSessionResources`) to prevent memory or connection leaks, and re-attaching a detached window automatically reactivates that session's workspace.
+
+#### 🛡️ Non-Destructive Table Refreshes & Session-Safe Async Fetches (`BrowseTabPanel`, `VisualJoinTabPanel`)
+* **Preserved Filters on Metadata Refresh:** Guarded `BrowseTabPanel.refreshTables()` and `VisualJoinTabPanel.refreshTables()` with `suppressTableChangeReset` / `suppressBaseTableReset` so refreshing table lists (e.g., after DDL or seeding) no longer fires the dropdown change listener and clears active `WHERE` filters or selected columns.
+* **Session-Safe Background Fetches:** Captured the active session's `DatabaseManager` before submitting async `BrowseTabPanel.fetchBrowseData()` queries so an in-flight search started on one database can never execute against another database after a rapid tab switch.
+
+#### ✅ Automated Test Coverage (`SessionWorkspaceIsolationTest`)
+* Added `SessionWorkspaceIsolationTest` verifying full `DB #1 → DB #2 → DB #1 → DB #2` session switching preserves SQL Editor queries, Browse & Search table selection, `WHERE` filters, and non-destructive `refreshTables()` behavior.
 
 ---
 

@@ -41,11 +41,19 @@ public class SqlEditorPanel extends JPanel {
     private final RSyntaxTextArea editor;
 
     public void setDbManager(DatabaseManager dbManager) {
+        if (this.dbManager == dbManager) {
+            return;
+        }
         if (this.pinnedConnection != null) {
             try { this.pinnedConnection.close(); } catch (Exception ignored) {}
             this.pinnedConnection = null;
         }
         this.dbManager = dbManager;
+    }
+
+    public void disposeSessionResources() {
+        draftSaveTimer.stop();
+        closePinnedConnectionQuietly();
     }
 
     public DatabaseManager getDbManager() {
@@ -115,11 +123,15 @@ public class SqlEditorPanel extends JPanel {
     }
 
     public SqlEditorPanel(DatabaseManager dbManager) {
+        this(dbManager, true);
+    }
+
+    public SqlEditorPanel(DatabaseManager dbManager, boolean loadSavedDraft) {
         this.dbManager = dbManager;
         com.dbtool.core.events.WorkspaceEventBus.shared().subscribe(
                 com.dbtool.core.events.ConnectionChangedEvent.class,
                 ev -> {
-                    if (ev.getConnectionId() != null && ev.getConnectionId().equals(dbManager.getConnectionId())) {
+                    if (ev.getConnectionId() != null && this.dbManager != null && ev.getConnectionId().equals(this.dbManager.getConnectionId())) {
                         closePinnedConnectionQuietly();
                     }
                 });
@@ -130,7 +142,9 @@ public class SqlEditorPanel extends JPanel {
         editor.setSyntaxEditingStyle(SyntaxConstants.SYNTAX_STYLE_SQL);
         editor.setCodeFoldingEnabled(true);
         editor.setAntiAliasingEnabled(true);
-        loadEditorDraft();
+        if (loadSavedDraft) {
+            loadEditorDraft();
+        }
 
         // Initialize Scratchpad 1 with loaded draft
         scratchpadTitles.add("Query 1");

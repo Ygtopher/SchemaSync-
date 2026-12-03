@@ -46,6 +46,7 @@ import java.util.List;
     private boolean browseHasMore = true;
     private String lastBrowseBaseQuery = "";
     private JCheckBox browseDistinctCheckbox = new JCheckBox("Distinct");
+    private boolean suppressTableChangeReset = false;
 
     private JPanel createBrowsePanel() {
             JPanel panel = new JPanel(new BorderLayout());
@@ -55,6 +56,7 @@ import java.util.List;
             
             tbSelect.add(new JLabel(" |  Table: "));
             browseTableDropdown.addActionListener(e -> {
+                if (suppressTableChangeReset || browseTableDropdown.isAdjusting) return;
                 String selected = (String) browseTableDropdown.getSelectedItem();
                 if (selected == null || !mainFrame.getLoadedTables().contains(selected)) return;
     
@@ -2004,10 +2006,11 @@ import java.util.List;
         final String finalQuery = query;
         final int currentLimit = fetchLimit;
         final Integer finalUserLimit = userLimit;
+        final DatabaseManager targetDb = mainFrame.getDbManager();
 
         com.dbtool.core.concurrency.TaskCoordinator.shared().submitRunnable("Browse Fetch", () -> {
             try {
-                final DefaultTableModel model = mainFrame.getDbManager().executeQuery(finalQuery);
+                final DefaultTableModel model = targetDb.executeQuery(finalQuery);
                 SwingUtilities.invokeLater(() -> {
                     if (append) {
                         if (browseTable.getModel() instanceof DefaultTableModel
@@ -2127,7 +2130,7 @@ import java.util.List;
             browseOrderByContainer.revalidate();
             browseOrderByContainer.repaint();
         }
-    private void addBrowseWhereRow() {
+    public void addBrowseWhereRow() {
             boolean isFirst = browseWherePanels.isEmpty();
             String selectedTable = (String) browseTableDropdown.getSelectedItem();
             Main.WherePanel wp = mainFrame.new WherePanel(isFirst, browseWherePanels, browseWhereContainer);
@@ -2151,8 +2154,15 @@ import java.util.List;
         }
         public void refreshTables() {
             Object sel = browseTableDropdown.getSelectedItem();
-            browseTableDropdown.setAllItems(mainFrame.getLoadedTables());
-            if (sel != null && mainFrame.getLoadedTables().contains(sel)) browseTableDropdown.setSelectedItem(sel);
+            suppressTableChangeReset = true;
+            try {
+                browseTableDropdown.setAllItems(mainFrame.getLoadedTables());
+                if (sel != null && mainFrame.getLoadedTables().contains(sel)) {
+                    browseTableDropdown.setSelectedItem(sel);
+                }
+            } finally {
+                suppressTableChangeReset = false;
+            }
             for (Main.WherePanel wp : browseWherePanels) {
                 wp.fetchTablesFromDb();
             }

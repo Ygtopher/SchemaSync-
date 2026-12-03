@@ -32,7 +32,7 @@ import com.dbtool.session.SessionManager;
 import com.dbtool.ui.components.SessionTabBar;
 
 public class Main extends JFrame {
-    public static final String APP_VERSION = "2.4.16";
+    public static final String APP_VERSION = "2.4.17";
     private JTabbedPane tabbedPane;
     private com.dbtool.panels.MultiTabContainer<BrowseTab> browseTabContainer;
     private com.dbtool.panels.MultiTabContainer<VisualJoinTab> joinTabContainer;
@@ -55,6 +55,7 @@ public class Main extends JFrame {
     public List<String> getLoadedTables() { return loadedTables; }
     public JTabbedPane getTabbedPane() { return tabbedPane; }
     public SqlEditorPanel getSqlEditorPanel() { return sqlEditorPanel; }
+    public com.dbtool.panels.MultiTabContainer<BrowseTab> getBrowseTabContainer() { return browseTabContainer; }
 
 
     public void showExplainMenu(JComponent invoker, java.util.function.Supplier<String> sqlSupplier) {
@@ -667,11 +668,142 @@ public class Main extends JFrame {
         }
     }
 
+    private static class SessionWorkspace {
+        final com.dbtool.panels.MultiTabContainer<BrowseTab> browseTabContainer;
+        final com.dbtool.panels.MultiTabContainer<VisualJoinTab> joinTabContainer;
+        final SqlEditorPanel sqlEditorPanel;
+        boolean tablesInitialized = false;
+        int selectedMainTabIndex = 0;
+
+        SessionWorkspace(com.dbtool.panels.MultiTabContainer<BrowseTab> browseTabContainer,
+                         com.dbtool.panels.MultiTabContainer<VisualJoinTab> joinTabContainer,
+                         SqlEditorPanel sqlEditorPanel) {
+            this.browseTabContainer = browseTabContainer;
+            this.joinTabContainer = joinTabContainer;
+            this.sqlEditorPanel = sqlEditorPanel;
+        }
+    }
+
+    private final Map<String, SessionWorkspace> sessionWorkspaces = new LinkedHashMap<>();
+
+    private SqlEditorPanel createConfiguredSqlEditorPanel(DatabaseManager targetDbMgr, boolean loadSavedDraft) {
+        SqlEditorPanel panel = new SqlEditorPanel(targetDbMgr, loadSavedDraft);
+        panel.setSendToVisualBuilderAction(sql -> {
+            if (tabbedPane != null && joinTabContainer != null) {
+                tabbedPane.setSelectedComponent(joinTabContainer);
+                VisualJoinTab tab = joinTabContainer.getActiveTab();
+                if (tab == null) {
+                    tab = joinTabContainer.addNewTabAndGet();
+                }
+                tab.loadFromSql(sql);
+            }
+        });
+        panel.setOnSchemaModified(() -> {
+            dbManager.clearCache();
+            loadedTables = dbManager.getTableNames();
+            if (browseTabContainer != null) {
+                for (BrowseTab tab : browseTabContainer.getTabs()) {
+                    tab.refreshTables();
+                }
+            }
+            if (joinTabContainer != null) {
+                for (VisualJoinTab tab : joinTabContainer.getTabs()) {
+                    tab.refreshTables();
+                }
+            }
+            if (schemaPanel != null) schemaPanel.refresh();
+            if (erDiagramPanel != null) erDiagramPanel.markNeedsRefresh(dbManager);
+        });
+        return panel;
+    }
+
+    private com.dbtool.panels.MultiTabContainer<BrowseTab> createBrowseTabContainer() {
+        return new com.dbtool.panels.MultiTabContainer<>("Browse", () -> {
+            BrowseTab tab = new BrowseTab();
+            tab.refreshTables();
+            return tab;
+        });
+    }
+
+    private com.dbtool.panels.MultiTabContainer<VisualJoinTab> createJoinTabContainer() {
+        return new com.dbtool.panels.MultiTabContainer<>("Join", () -> {
+            VisualJoinTab tab = new VisualJoinTab();
+            tab.refreshTables();
+            return tab;
+        });
+    }
+
+    private void swapMainTabComponent(Component oldComp, Component newComp) {
+        if (tabbedPane == null || oldComp == null || newComp == null || oldComp == newComp) return;
+        int idx = tabbedPane.indexOfComponent(oldComp);
+        if (idx >= 0) {
+            tabbedPane.setComponentAt(idx, newComp);
+        }
+    }
+
+    private void disposeSessionWorkspace(DatabaseSession session) {
+        if (session == null) return;
+        SessionWorkspace removed = sessionWorkspaces.remove(session.getId());
+        if (removed != null && removed.sqlEditorPanel != null && removed.sqlEditorPanel != this.sqlEditorPanel) {
+            removed.sqlEditorPanel.disposeSessionResources();
+        }
+    }
+
     public void activateSession(DatabaseSession session) {
         if (session == null) return;
+
+        // No-op if this session is already active and bound to a workspace
+        if (session.equals(this.activeSession) && sessionWorkspaces.containsKey(session.getId())) {
+            SessionManager.getInstance().setActiveSession(session);
+            updateConnectionPill();
+            if (sessionTabBar != null) {
+                sessionTabBar.rebuildTabs();
+            }
+            return;
+        }
+
+        // Preserve outgoing session's active main tab index
+        int outgoingTabIndex = tabbedPane != null ? Math.max(0, tabbedPane.getSelectedIndex()) : 0;
+        if (this.activeSession != null) {
+            SessionWorkspace prevWs = sessionWorkspaces.get(this.activeSession.getId());
+            if (prevWs != null) {
+                prevWs.selectedMainTabIndex = outgoingTabIndex;
+            }
+        }
+
         this.activeSession = session;
         this.dbManager = session.getDbManager();
         SessionManager.getInstance().setActiveSession(session);
+
+        // Retrieve or create an isolated workspace for this database session
+        SessionWorkspace ws = sessionWorkspaces.get(session.getId());
+        boolean isNewWorkspace = false;
+        if (ws == null) {
+            isNewWorkspace = true;
+            if (sessionWorkspaces.isEmpty() && this.browseTabContainer != null && this.joinTabContainer != null && this.sqlEditorPanel != null) {
+                // First connected session adopts the initial workspace (preserving any draft query typed before connecting)
+                ws = new SessionWorkspace(this.browseTabContainer, this.joinTabContainer, this.sqlEditorPanel);
+                ws.selectedMainTabIndex = outgoingTabIndex;
+            } else {
+                // Additional database sessions get their own independent Browse, Join, and SQL Editor workspaces
+                this.loadedTables = this.dbManager.getTableNames();
+                ws = new SessionWorkspace(
+                        createBrowseTabContainer(),
+                        createJoinTabContainer(),
+                        createConfiguredSqlEditorPanel(this.dbManager, false)
+                );
+                ws.selectedMainTabIndex = outgoingTabIndex;
+            }
+            sessionWorkspaces.put(session.getId(), ws);
+        }
+
+        // Swap live per-session containers into the main JTabbedPane without destroying other sessions' state
+        swapMainTabComponent(this.browseTabContainer, ws.browseTabContainer);
+        swapMainTabComponent(this.joinTabContainer, ws.joinTabContainer);
+        swapMainTabComponent(this.sqlEditorPanel, ws.sqlEditorPanel);
+        this.browseTabContainer = ws.browseTabContainer;
+        this.joinTabContainer = ws.joinTabContainer;
+        this.sqlEditorPanel = ws.sqlEditorPanel;
 
         if (schemaPanel != null) schemaPanel.setDbManager(this.dbManager);
         if (sqlEditorPanel != null) sqlEditorPanel.setDbManager(this.dbManager);
@@ -681,10 +813,27 @@ public class Main extends JFrame {
         if (scriptBuilderPanel != null) scriptBuilderPanel.setDbManager(this.dbManager);
         if (dataOpsPanel != null) dataOpsPanel.setDbManager(this.dbManager);
 
-        populateTablesUI();
+        // Only populate/refresh Browse & Join tables on first initialization of a session;
+        // switching back to an existing session preserves its exact tables, WHERE filters, SQL queries, and loaded results!
+        boolean needsInitialTableRefresh = !ws.tablesInitialized;
+        populateTablesUI(needsInitialTableRefresh);
+        ws.tablesInitialized = true;
+
+        if (tabbedPane != null && ws.selectedMainTabIndex >= 0 && ws.selectedMainTabIndex < tabbedPane.getTabCount()) {
+            tabbedPane.setSelectedIndex(ws.selectedMainTabIndex);
+        }
+        if (tabbedPane != null) {
+            tabbedPane.revalidate();
+            tabbedPane.repaint();
+        }
         updateConnectionPill();
         if (sessionTabBar != null) {
             sessionTabBar.rebuildTabs();
+        }
+        if (isNewWorkspace) {
+            statusLabel.setText("Connected: " + session.getName());
+        } else {
+            statusLabel.setText("Switched to: " + session.getName());
         }
     }
 
@@ -696,6 +845,7 @@ public class Main extends JFrame {
     }
 
     public void closeSession(DatabaseSession session) {
+        disposeSessionWorkspace(session);
         SessionManager.getInstance().closeSession(session);
         if (SessionManager.getInstance().getAllSessions().isEmpty()) {
             disconnectDatabase();
@@ -838,31 +988,7 @@ public class Main extends JFrame {
 
         // Initialize new panels
         schemaPanel = new SchemaPanel(dbManager);
-        sqlEditorPanel = new SqlEditorPanel(dbManager);
-        sqlEditorPanel.setSendToVisualBuilderAction(sql -> {
-            tabbedPane.setSelectedComponent(joinTabContainer);
-            VisualJoinTab tab = joinTabContainer.getActiveTab();
-            if (tab == null) {
-                tab = joinTabContainer.addNewTabAndGet();
-            }
-            tab.loadFromSql(sql);
-        });
-        sqlEditorPanel.setOnSchemaModified(() -> {
-            dbManager.clearCache();
-            loadedTables = dbManager.getTableNames();
-            if (browseTabContainer != null) {
-                for (BrowseTab tab : browseTabContainer.getTabs()) {
-                    tab.refreshTables();
-                }
-            }
-            if (joinTabContainer != null) {
-                for (VisualJoinTab tab : joinTabContainer.getTabs()) {
-                    tab.refreshTables();
-                }
-            }
-            schemaPanel.refresh();
-            if (erDiagramPanel != null) erDiagramPanel.markNeedsRefresh(dbManager);
-        });
+        sqlEditorPanel = createConfiguredSqlEditorPanel(dbManager, true);
         erDiagramPanel = new ErDiagramPanel();
         erDiagramPanel.setTableActionHandler(new ErDiagramPanel.TableActionHandler() {
             @Override
@@ -1171,7 +1297,6 @@ public class Main extends JFrame {
                 activateSession(session);
                 statusLabel.setText("Database: Sandbox (In-Memory)");
                 statusLabel.setForeground(com.dbtool.util.ThemeManager.getSuccessColor());
-                populateTablesUI();
                 com.dbtool.ui.components.NotificationToast.showSuccess(this, "Sample Sandbox DB loaded! Ready to query.");
             } catch (Exception ex) {
                 JOptionPane.showMessageDialog(this, "Failed to load Sandbox: " + ex.getMessage(), "Error", JOptionPane.ERROR_MESSAGE);
@@ -1385,17 +1510,9 @@ public class Main extends JFrame {
         );
         tabbedPane.addTab("Dashboard", com.dbtool.ui.components.UiIconFactory.getIcon(com.dbtool.ui.components.UiIconFactory.IconType.DASHBOARD), dashboardPanel);
 
-        browseTabContainer = new com.dbtool.panels.MultiTabContainer<>("Browse", () -> {
-            BrowseTab tab = new BrowseTab();
-            tab.refreshTables();
-            return tab;
-        });
+        browseTabContainer = createBrowseTabContainer();
         tabbedPane.addTab("Browse & Search", com.dbtool.ui.components.UiIconFactory.getIcon(com.dbtool.ui.components.UiIconFactory.IconType.BROWSE), browseTabContainer);
-        joinTabContainer = new com.dbtool.panels.MultiTabContainer<>("Join", () -> {
-            VisualJoinTab tab = new VisualJoinTab();
-            tab.refreshTables();
-            return tab;
-        });
+        joinTabContainer = createJoinTabContainer();
         tabbedPane.addTab("Visual Join Builder", com.dbtool.ui.components.UiIconFactory.getIcon(com.dbtool.ui.components.UiIconFactory.IconType.JOIN), joinTabContainer);
         tabbedPane.addTab("Data Operations", com.dbtool.ui.components.UiIconFactory.getIcon(com.dbtool.ui.components.UiIconFactory.IconType.DATA_OPS), dataOpsPanel);
         tabbedPane.addTab("SQL Editor", com.dbtool.ui.components.UiIconFactory.getIcon(com.dbtool.ui.components.UiIconFactory.IconType.SQL_EDITOR), sqlEditorPanel);
@@ -2550,6 +2667,7 @@ public class Main extends JFrame {
 
     private void disconnectDatabase() {
         if (activeSession != null) {
+            disposeSessionWorkspace(activeSession);
             SessionManager.getInstance().closeSession(activeSession);
             activeSession = null;
         } else if (dbManager.connection != null) {
@@ -2560,6 +2678,12 @@ public class Main extends JFrame {
         
         List<DatabaseSession> remaining = SessionManager.getInstance().getAllSessions();
         if (remaining.isEmpty()) {
+            for (SessionWorkspace ws : sessionWorkspaces.values()) {
+                if (ws.sqlEditorPanel != null && ws.sqlEditorPanel != this.sqlEditorPanel) {
+                    ws.sqlEditorPanel.disposeSessionResources();
+                }
+            }
+            sessionWorkspaces.clear();
             loadedTables.clear();
             
             if (browseTabContainer != null) {
@@ -2605,6 +2729,10 @@ public class Main extends JFrame {
 
 
     private void populateTablesUI() {
+        populateTablesUI(true);
+    }
+
+    private void populateTablesUI(boolean refreshWorkspaceTabs) {
         loadDbButton.setEnabled(true);
         loadDbButton.setVisible(dbManager.connection == null);
         connectExistingBtn.setEnabled(true);
@@ -2616,14 +2744,16 @@ public class Main extends JFrame {
         exportDbBtn.setVisible(true);
         updateConnectionPill();
         loadedTables = dbManager.getTableNames();
-        if (browseTabContainer != null) {
-            for (BrowseTab tab : browseTabContainer.getTabs()) {
-                tab.refreshTables();
+        if (refreshWorkspaceTabs) {
+            if (browseTabContainer != null) {
+                for (BrowseTab tab : browseTabContainer.getTabs()) {
+                    tab.refreshTables();
+                }
             }
-        }
-        if (joinTabContainer != null) {
-            for (VisualJoinTab tab : joinTabContainer.getTabs()) {
-                tab.refreshTables();
+            if (joinTabContainer != null) {
+                for (VisualJoinTab tab : joinTabContainer.getTabs()) {
+                    tab.refreshTables();
+                }
             }
         }
         schemaPanel.refresh();

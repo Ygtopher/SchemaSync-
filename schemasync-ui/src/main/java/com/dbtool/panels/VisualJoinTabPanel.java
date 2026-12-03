@@ -46,6 +46,7 @@ import java.util.List;
         "Sample: None", "BERNOULLI (10)", "BERNOULLI (5)", "BERNOULLI (1)", "SYSTEM (10)", "SYSTEM (5)"
     });
 
+    private boolean suppressBaseTableReset = false;
     private JPanel createJoinPanel() {
             JPanel panel = new JPanel(new BorderLayout());
             
@@ -57,6 +58,7 @@ import java.util.List;
             tbBase.setLayout(new com.dbtool.ui.components.WrapLayout(FlowLayout.LEFT, 4, 2));
             tbBase.add(new JLabel(" Base Table: "));
             baseTableDropdown.addActionListener(e -> {
+                if (suppressBaseTableReset || baseTableDropdown.isAdjusting) return;
                 joinSelectedColumns.clear();
                 joinSelectColsButton.setText("Columns (All)");
                 updateJoinDropdowns();
@@ -1562,8 +1564,13 @@ import java.util.List;
         }
         public void refreshTables() {
             Object sel = baseTableDropdown.getSelectedItem();
-            baseTableDropdown.setAllItems(mainFrame.getLoadedTables());
-            if (sel != null && mainFrame.getLoadedTables().contains(sel)) baseTableDropdown.setSelectedItem(sel);
+            suppressBaseTableReset = true;
+            try {
+                baseTableDropdown.setAllItems(mainFrame.getLoadedTables());
+                if (sel != null && mainFrame.getLoadedTables().contains(sel)) baseTableDropdown.setSelectedItem(sel);
+            } finally {
+                suppressBaseTableReset = false;
+            }
             updateJoinDropdowns();
             for (Main.WherePanel wp : wherePanels) {
                 wp.fetchTablesFromDb();

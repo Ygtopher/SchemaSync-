@@ -153,8 +153,11 @@ public class SessionManager {
         activeSession = session;
 
         if (primaryMainWindow != null) {
-            primaryMainWindow.toFront();
-            primaryMainWindow.requestFocus();
+            SwingUtilities.invokeLater(() -> {
+                primaryMainWindow.activateSession(session);
+                primaryMainWindow.toFront();
+                primaryMainWindow.requestFocus();
+            });
         }
 
         notifyListeners(l -> l.onSessionReattached(session));
