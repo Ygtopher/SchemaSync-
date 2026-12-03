@@ -95,4 +95,44 @@ public class ThemeManagerTest {
         // Restore default Midnight Blue
         ThemeManager.setPreset(ThemeManager.ThemePreset.MIDNIGHT_BLUE, dummyBtn);
     }
+
+    @Test
+    void testFrostedAndLiquidGlassThemesDarkAndLight() {
+        JButton dummyBtn = new JButton();
+
+        ThemeManager.ThemePreset[] glassPresets = {
+                ThemeManager.ThemePreset.FROSTED_GLASS_DARK,
+                ThemeManager.ThemePreset.FROSTED_GLASS_LIGHT,
+                ThemeManager.ThemePreset.LIQUID_GLASS_DARK,
+                ThemeManager.ThemePreset.LIQUID_GLASS_LIGHT
+        };
+
+        for (ThemeManager.ThemePreset preset : glassPresets) {
+            ThemeManager.setPreset(preset, dummyBtn);
+            assertEquals(preset, ThemeManager.getCurrentPreset());
+            assertEquals(preset.isDark(), ThemeManager.isDarkMode());
+            assertTrue(ThemeManager.isGlassTheme(), preset.name() + " must activate glass mode");
+            assertEquals(preset.getGlassStyle(), ThemeManager.getGlassStyle());
+            assertEquals(12, UIManager.getInt("Button.arc"), "Glass themes must use softer 12px rounded geometry");
+
+            // Exercise GlassSurfacePainter across header, pill, card, and status bar without errors
+            java.awt.image.BufferedImage img = new java.awt.image.BufferedImage(320, 48, java.awt.image.BufferedImage.TYPE_INT_ARGB);
+            java.awt.Graphics2D g2 = img.createGraphics();
+            try {
+                com.dbtool.ui.components.GlassSurfacePainter.paintHeaderBar(g2, 320, 48);
+                com.dbtool.ui.components.GlassSurfacePainter.paintGlassPill(g2, 160, 28, 16f, true, false);
+                com.dbtool.ui.components.GlassSurfacePainter.paintGlassPill(g2, 160, 28, 16f, false, true);
+                com.dbtool.ui.components.GlassSurfacePainter.paintGlassCard(g2, 2, 2, 140, 40, 12);
+                com.dbtool.ui.components.GlassSurfacePainter.paintStatusBar(g2, 320, 28);
+            } finally {
+                g2.dispose();
+            }
+        }
+
+        // Switching back to a standard theme disables glass mode cleanly
+        ThemeManager.setPreset(ThemeManager.ThemePreset.MIDNIGHT_BLUE, dummyBtn);
+        assertFalse(ThemeManager.isGlassTheme());
+        assertEquals(ThemeManager.GlassStyle.NONE, ThemeManager.getGlassStyle());
+        assertEquals(8, UIManager.getInt("Button.arc"));
+    }
 }

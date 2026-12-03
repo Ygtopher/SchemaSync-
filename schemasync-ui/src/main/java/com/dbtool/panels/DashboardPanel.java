@@ -1025,12 +1025,8 @@ public class DashboardPanel extends JPanel {
 
             int h = getHeight();
 
-            // Background pill
-            RoundRectangle2D.Double bg = new RoundRectangle2D.Double(0, 2, getWidth() - 2, h - 4, 12, 12);
-            g2.setColor(ThemeManager.isDark() ? new Color(30, 36, 52) : new Color(245, 247, 250));
-            g2.fill(bg);
-            g2.setColor(ThemeManager.getBorderColor());
-            g2.draw(bg);
+            // Background pill (glass-aware)
+            com.dbtool.ui.components.GlassSurfacePainter.paintGlassCard(g2, 0, 2, getWidth() - 2, h - 4, 12);
 
             // Ring gauge on the left
             int dialSize = 34;

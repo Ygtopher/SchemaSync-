@@ -34,6 +34,19 @@ public class StatusBar extends JPanel {
     private boolean isAutoCommitOn = true;
     private final Timer memoryTimer;
 
+    @Override
+    protected void paintComponent(Graphics g) {
+        super.paintComponent(g);
+        if (ThemeManager.isGlassTheme()) {
+            Graphics2D g2 = (Graphics2D) g.create();
+            try {
+                GlassSurfacePainter.paintStatusBar(g2, getWidth(), getHeight());
+            } finally {
+                g2.dispose();
+            }
+        }
+    }
+
     public StatusBar() {
         super(new BorderLayout(12, 0));
         setBorder(BorderFactory.createCompoundBorder(

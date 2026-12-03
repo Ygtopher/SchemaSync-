@@ -1,8 +1,27 @@
 # SchemaSync Changelog & Version History
 
-**Current Version:** 2.4.20  
+**Current Version:** 2.4.21  
 **Author:** NSENGIYUMVA Christophe  
 *Copyright © 2026 NSENGIYUMVA Christophe. All rights reserved.*
+
+---
+
+## [v2.4.21] - 2026-12-03
+### Frosted Glass & Liquid Glass Themes (Dark & Light) + Windows 11 DWM Backdrop Sync
+
+#### ✨ New Visual Themes: Frosted Glass & Liquid Glass (`ThemeManager`, `GlassSurfacePainter`, `WindowsDwmBackdrop`)
+* **4 New Glassmorphism Theme Presets** grouped under **`✨ Glass & Frosted Effects`** in the **`🎨 Theme ▾`** dropdown menu:
+  * **❄️ Frosted Glass (Dark):** Diffused matte dark slate-ice surfaces, ambient radial frost glow, subtle cached crystalline micro-grain texture, milky 1px frosted borders, and arctic cyan accents.
+  * **❄️ Frosted Glass (Light):** Airy milky arctic-pearl frosted surfaces, diffused frost micro-grain, crisp frosted hairline rims, and glacier blue accents.
+  * **💎 Liquid Glass (Dark):** Deep obsidian-sapphire crystal gradient, glossy upper-half specular reflection band, luminous cyan glass-edge highlights, and crisp high-contrast typography.
+  * **💎 Liquid Glass (Light):** Bright reflective crystal-sky glass, luminous top-half sheen, sharp specular white rims, and crisp light readability.
+* **High-FPS Procedural Glass Surface Renderer (`GlassSurfacePainter`):**
+  * Uses cached 64×64 frost micro-grain `TexturePaint` and specular `GradientPaint` layers (zero per-frame allocations) across the **App Header Bar** (`Main`), **Database Session Pills** (`SessionTabBar`), **Bottom Status Bar** (`StatusBar`), and **Dashboard Health Dial** (`DashboardPanel`).
+  * Applies cohesive FlatLaf glass surface overrides (`Panel`, `Button`, `PopupMenu`, `TabbedPane`, `ComboBox`, `Tree`, `ScrollBar`, `TableHeader`) with softer `12px` rounded geometry (`Button.arc = 12`).
+* **Native Windows 11 DWM Backdrop Integration (`WindowsDwmBackdrop`):**
+  * Uses JNA `dwmapi.dll` (`DwmSetWindowAttribute`) on Windows 11 to apply native **Acrylic** backdrop styling for Frosted Glass, **Mica** backdrop styling for Liquid Glass, and synchronized Dark/Light immersive titlebars—while gracefully no-oping on Windows 10, Linux, macOS, and headless CI.
+* **Automated Verification (`ThemeManagerTest`):**
+  * Added `testFrostedAndLiquidGlassThemesDarkAndLight` verifying all 4 presets, dark/light polarity, glass style flags, `12px` rounded geometry, and offscreen `GlassSurfacePainter` rendering.
 
 ---
 

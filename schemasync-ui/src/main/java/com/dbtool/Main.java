@@ -32,7 +32,7 @@ import com.dbtool.session.SessionManager;
 import com.dbtool.ui.components.SessionTabBar;
 
 public class Main extends JFrame {
-    public static final String APP_VERSION = "2.4.20";
+    public static final String APP_VERSION = "2.4.21";
     private JTabbedPane tabbedPane;
     private com.dbtool.panels.MultiTabContainer<BrowseTab> browseTabContainer;
     private com.dbtool.panels.MultiTabContainer<VisualJoinTab> joinTabContainer;
@@ -1220,11 +1220,7 @@ public class Main extends JFrame {
                 super.paintComponent(g);
                 Graphics2D g2 = (Graphics2D) g.create();
                 try {
-                    boolean dark = com.dbtool.util.ThemeManager.isDarkMode();
-                    g2.setColor(dark ? new Color(18, 22, 31) : new Color(245, 248, 252));
-                    g2.fillRect(0, 0, getWidth(), getHeight());
-                    g2.setColor(dark ? new Color(38, 48, 64) : new Color(220, 228, 238));
-                    g2.drawLine(0, getHeight() - 1, getWidth(), getHeight() - 1);
+                    com.dbtool.ui.components.GlassSurfacePainter.paintHeaderBar(g2, getWidth(), getHeight());
                 } finally {
                     g2.dispose();
                 }

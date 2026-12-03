@@ -21,25 +21,39 @@ import java.util.concurrent.CopyOnWriteArrayList;
  */
 public class ThemeManager {
 
+    public enum GlassStyle {
+        NONE,
+        FROSTED,
+        LIQUID
+    }
+
     public enum ThemePreset {
-        MIDNIGHT_BLUE("🌌 Midnight Blue (Dark)", true, new Color(56, 189, 248), new Color(18, 22, 31), new Color(24, 30, 42), new Color(38, 48, 64)),
-        TOKYO_NIGHT("🌃 Tokyo Night (Dark)", true, new Color(122, 162, 247), new Color(26, 27, 38), new Color(36, 40, 59), new Color(47, 53, 76)),
-        DRACULA("🧛 Dracula Studio (Dark)", true, new Color(189, 147, 249), new Color(40, 42, 54), new Color(52, 55, 70), new Color(68, 71, 90)),
-        EMERALD_DARK("🌲 Emerald Studio (Dark)", true, new Color(52, 211, 153), new Color(17, 24, 21), new Color(23, 33, 29), new Color(30, 44, 38)),
-        OBSIDIAN_SLATE("🌑 Obsidian Slate (Dark)", true, new Color(129, 140, 248), new Color(20, 20, 24), new Color(28, 28, 34), new Color(40, 40, 50)),
-        CYBER_PURPLE("🔮 Cyber Amethyst (Dark)", true, new Color(192, 132, 252), new Color(22, 18, 30), new Color(30, 25, 42), new Color(45, 36, 60)),
-        SOLAR_LIGHT("☀️ Solar Daylight (Light)", false, new Color(2, 132, 199), new Color(255, 255, 255), new Color(246, 248, 252), new Color(203, 213, 225));
+        MIDNIGHT_BLUE("🌌 Midnight Blue (Dark)", true, GlassStyle.NONE, new Color(56, 189, 248), new Color(18, 22, 31), new Color(24, 30, 42), new Color(38, 48, 64)),
+        TOKYO_NIGHT("🌃 Tokyo Night (Dark)", true, GlassStyle.NONE, new Color(122, 162, 247), new Color(26, 27, 38), new Color(36, 40, 59), new Color(47, 53, 76)),
+        DRACULA("🧛 Dracula Studio (Dark)", true, GlassStyle.NONE, new Color(189, 147, 249), new Color(40, 42, 54), new Color(52, 55, 70), new Color(68, 71, 90)),
+        EMERALD_DARK("🌲 Emerald Studio (Dark)", true, GlassStyle.NONE, new Color(52, 211, 153), new Color(17, 24, 21), new Color(23, 33, 29), new Color(30, 44, 38)),
+        OBSIDIAN_SLATE("🌑 Obsidian Slate (Dark)", true, GlassStyle.NONE, new Color(129, 140, 248), new Color(20, 20, 24), new Color(28, 28, 34), new Color(40, 40, 50)),
+        CYBER_PURPLE("🔮 Cyber Amethyst (Dark)", true, GlassStyle.NONE, new Color(192, 132, 252), new Color(22, 18, 30), new Color(30, 25, 42), new Color(45, 36, 60)),
+        SOLAR_LIGHT("☀️ Solar Daylight (Light)", false, GlassStyle.NONE, new Color(2, 132, 199), new Color(255, 255, 255), new Color(246, 248, 252), new Color(203, 213, 225)),
+
+        // Glass & Frosted Glass Themes (Dark & Light)
+        FROSTED_GLASS_DARK("❄️ Frosted Glass (Dark)", true, GlassStyle.FROSTED, new Color(125, 211, 252), new Color(27, 35, 48), new Color(34, 44, 59), new Color(56, 72, 94)),
+        FROSTED_GLASS_LIGHT("❄️ Frosted Glass (Light)", false, GlassStyle.FROSTED, new Color(2, 132, 199), new Color(238, 244, 250), new Color(229, 238, 247), new Color(196, 214, 232)),
+        LIQUID_GLASS_DARK("💎 Liquid Glass (Dark)", true, GlassStyle.LIQUID, new Color(56, 189, 248), new Color(14, 22, 36), new Color(21, 32, 52), new Color(44, 68, 102)),
+        LIQUID_GLASS_LIGHT("💎 Liquid Glass (Light)", false, GlassStyle.LIQUID, new Color(14, 165, 233), new Color(245, 250, 255), new Color(233, 243, 253), new Color(184, 212, 238));
 
         private final String displayName;
         private final boolean dark;
+        private final GlassStyle glassStyle;
         private final Color accentColor;
         private final Color tableBg;
         private final Color tableAltRowBg;
         private final Color gridColor;
 
-        ThemePreset(String displayName, boolean dark, Color accentColor, Color tableBg, Color tableAltRowBg, Color gridColor) {
+        ThemePreset(String displayName, boolean dark, GlassStyle glassStyle, Color accentColor, Color tableBg, Color tableAltRowBg, Color gridColor) {
             this.displayName = displayName;
             this.dark = dark;
+            this.glassStyle = glassStyle;
             this.accentColor = accentColor;
             this.tableBg = tableBg;
             this.tableAltRowBg = tableAltRowBg;
@@ -52,6 +66,10 @@ public class ThemeManager {
 
         public boolean isDark() {
             return dark;
+        }
+
+        public GlassStyle getGlassStyle() {
+            return glassStyle;
         }
 
         public Color getAccentColor() {
@@ -98,6 +116,14 @@ public class ThemeManager {
 
     public static ThemePreset getCurrentPreset() {
         return currentPreset;
+    }
+
+    public static GlassStyle getGlassStyle() {
+        return currentPreset != null ? currentPreset.getGlassStyle() : GlassStyle.NONE;
+    }
+
+    public static boolean isGlassTheme() {
+        return getGlassStyle() != GlassStyle.NONE;
     }
 
     public static float getUiScaleFactor() {
@@ -169,11 +195,18 @@ public class ThemeManager {
     }
 
     public static Color getHeaderBackgroundColor() {
+        GlassStyle gs = getGlassStyle();
+        if (gs == GlassStyle.FROSTED) {
+            return isDarkMode ? new Color(36, 47, 64) : new Color(224, 236, 248);
+        }
+        if (gs == GlassStyle.LIQUID) {
+            return isDarkMode ? new Color(20, 33, 54) : new Color(224, 240, 255);
+        }
         return isDarkMode ? new Color(26, 32, 44) : new Color(241, 245, 249);
     }
 
     public static Color getHeaderForegroundColor() {
-        return isDarkMode ? new Color(226, 232, 240) : new Color(30, 41, 59);
+        return isDarkMode ? new Color(230, 240, 252) : new Color(20, 34, 52);
     }
 
     public static Color getZebraAlternateColor() {
@@ -182,6 +215,13 @@ public class ThemeManager {
     }
 
     public static Color getRowHoverColor() {
+        GlassStyle gs = getGlassStyle();
+        if (gs == GlassStyle.FROSTED) {
+            return isDarkMode ? new Color(50, 68, 92) : new Color(214, 232, 248);
+        }
+        if (gs == GlassStyle.LIQUID) {
+            return isDarkMode ? new Color(34, 58, 92) : new Color(208, 233, 255);
+        }
         return isDarkMode ? new Color(45, 58, 78) : new Color(226, 238, 255);
     }
 
@@ -214,9 +254,25 @@ public class ThemeManager {
         menu.addSeparator();
 
         for (ThemePreset preset : ThemePreset.values()) {
-            JCheckBoxMenuItem item = new JCheckBoxMenuItem(preset.getDisplayName(), preset == currentPreset);
-            item.addActionListener(e -> setPreset(preset, toggleButton));
-            menu.add(item);
+            if (preset.getGlassStyle() == GlassStyle.NONE) {
+                JCheckBoxMenuItem item = new JCheckBoxMenuItem(preset.getDisplayName(), preset == currentPreset);
+                item.addActionListener(e -> setPreset(preset, toggleButton));
+                menu.add(item);
+            }
+        }
+
+        menu.addSeparator();
+        JMenuItem glassHeader = new JMenuItem("✨ Glass & Frosted Effects");
+        glassHeader.setEnabled(false);
+        glassHeader.setFont(glassHeader.getFont().deriveFont(Font.BOLD));
+        menu.add(glassHeader);
+
+        for (ThemePreset preset : ThemePreset.values()) {
+            if (preset.getGlassStyle() != GlassStyle.NONE) {
+                JCheckBoxMenuItem item = new JCheckBoxMenuItem(preset.getDisplayName(), preset == currentPreset);
+                item.addActionListener(e -> setPreset(preset, toggleButton));
+                menu.add(item);
+            }
         }
 
         menu.addSeparator();
@@ -274,25 +330,48 @@ public class ThemeManager {
             UIManager.put("SplitPane.oneTouchButtonOffset", 4);
             UIManager.put("SplitPaneDivider.style", "grip");
 
-            // Modern rounded corners for buttons, inputs, and tabs
-            UIManager.put("Button.arc", 8);
+            // Modern rounded corners for buttons, inputs, and tabs (softer geometry for Glass themes)
+            GlassStyle gs = getGlassStyle();
+            int arc = (gs != GlassStyle.NONE) ? 12 : 8;
+            UIManager.put("Button.arc", arc);
             UIManager.put("Button.margin", new Insets(4, 12, 4, 12));
-            UIManager.put("Component.arc", 8);
-            UIManager.put("TextComponent.arc", 8);
+            UIManager.put("Component.arc", arc);
+            UIManager.put("TextComponent.arc", arc);
             UIManager.put("TextComponent.margin", new Insets(3, 8, 3, 8));
             UIManager.put("CheckBox.arc", 5);
 
+            // Glassmorphism surface palette overrides when Frosted Glass or Liquid Glass is active
+            if (gs == GlassStyle.FROSTED) {
+                ColorUIResource panelBg = new ColorUIResource(isDarkMode ? new Color(30, 40, 55) : new Color(233, 241, 249));
+                ColorUIResource controlBg = new ColorUIResource(isDarkMode ? new Color(41, 55, 75) : new Color(246, 250, 255));
+                ColorUIResource controlHover = new ColorUIResource(isDarkMode ? new Color(54, 72, 98) : new Color(255, 255, 255));
+                ColorUIResource borderCol = new ColorUIResource(isDarkMode ? new Color(84, 108, 138) : new Color(180, 202, 224));
+                ColorUIResource popupBg = new ColorUIResource(isDarkMode ? new Color(34, 46, 64) : new Color(244, 249, 254));
+                applyGlassUiDefaults(panelBg, controlBg, controlHover, borderCol, popupBg,
+                        isDarkMode ? new Color(46, 66, 94) : new Color(214, 232, 248));
+            } else if (gs == GlassStyle.LIQUID) {
+                ColorUIResource panelBg = new ColorUIResource(isDarkMode ? new Color(16, 26, 44) : new Color(235, 245, 255));
+                ColorUIResource controlBg = new ColorUIResource(isDarkMode ? new Color(26, 42, 68) : new Color(250, 253, 255));
+                ColorUIResource controlHover = new ColorUIResource(isDarkMode ? new Color(38, 62, 98) : new Color(255, 255, 255));
+                ColorUIResource borderCol = new ColorUIResource(isDarkMode ? new Color(72, 114, 162) : new Color(156, 198, 238));
+                ColorUIResource popupBg = new ColorUIResource(isDarkMode ? new Color(20, 34, 56) : new Color(246, 251, 255));
+                applyGlassUiDefaults(panelBg, controlBg, controlHover, borderCol, popupBg,
+                        isDarkMode ? new Color(30, 58, 96) : new Color(206, 232, 255));
+            }
+
             // TabbedPane modern polish (VS Code / DataGrip styling)
-            UIManager.put("TabbedPane.tabArc", 6);
-            UIManager.put("TabbedPane.cardTabArc", 6);
+            UIManager.put("TabbedPane.tabArc", gs != GlassStyle.NONE ? 10 : 6);
+            UIManager.put("TabbedPane.cardTabArc", gs != GlassStyle.NONE ? 10 : 6);
             UIManager.put("TabbedPane.tabHeight", Math.round(35 * uiScaleFactor));
             UIManager.put("TabbedPane.tabInsets", new Insets(6, 12, 6, 12));
             UIManager.put("TabbedPane.showTabSeparators", true);
             UIManager.put("TabbedPane.hasFullBorder", false);
             UIManager.put("TabbedPane.underlineColor", new ColorUIResource(currentPreset.getAccentColor()));
-            UIManager.put("TabbedPane.underlineHeight", 2);
-            UIManager.put("TabbedPane.hoverColor", new ColorUIResource(isDarkMode ? new Color(255, 255, 255, 12) : new Color(0, 0, 0, 10)));
-            UIManager.put("TabbedPane.selectedBackground", new ColorUIResource(isDarkMode ? new Color(34, 43, 62) : new Color(224, 238, 255)));
+            UIManager.put("TabbedPane.underlineHeight", gs != GlassStyle.NONE ? 3 : 2);
+            UIManager.put("TabbedPane.hoverColor", new ColorUIResource(isDarkMode ? new Color(255, 255, 255, gs != GlassStyle.NONE ? 22 : 12) : new Color(14, 165, 233, gs != GlassStyle.NONE ? 22 : 14)));
+            if (gs == GlassStyle.NONE) {
+                UIManager.put("TabbedPane.selectedBackground", new ColorUIResource(isDarkMode ? new Color(34, 43, 62) : new Color(224, 238, 255)));
+            }
             UIManager.put("Component.focusColor", new ColorUIResource(currentPreset.getAccentColor()));
 
             // Unified Windows 10/11 title pane
@@ -350,10 +429,48 @@ public class ThemeManager {
             for (Window window : Window.getWindows()) {
                 SwingUtilities.updateComponentTreeUI(window);
                 syncComponentTreeThemeColors(window);
+                WindowsDwmBackdrop.applyToWindow(window, getGlassStyle(), isDarkMode);
             }
         } catch (Exception ex) {
             ex.printStackTrace();
         }
+    }
+
+    private static void applyGlassUiDefaults(ColorUIResource panelBg,
+                                             ColorUIResource controlBg,
+                                             ColorUIResource controlHover,
+                                             ColorUIResource borderCol,
+                                             ColorUIResource popupBg,
+                                             Color selectedTabBg) {
+        UIManager.put("Panel.background", panelBg);
+        UIManager.put("RootPane.background", panelBg);
+        UIManager.put("OptionPane.background", panelBg);
+        UIManager.put("ToolBar.background", panelBg);
+        UIManager.put("MenuBar.background", panelBg);
+        UIManager.put("SplitPane.background", panelBg);
+        UIManager.put("TabbedPane.background", panelBg);
+        UIManager.put("TabbedPane.contentAreaColor", borderCol);
+        UIManager.put("TabbedPane.selectedBackground", new ColorUIResource(selectedTabBg));
+        UIManager.put("Button.background", controlBg);
+        UIManager.put("Button.hoverBackground", controlHover);
+        UIManager.put("Button.borderColor", borderCol);
+        UIManager.put("ToggleButton.background", controlBg);
+        UIManager.put("TextField.background", controlBg);
+        UIManager.put("ComboBox.background", controlBg);
+        UIManager.put("ComboBox.buttonBackground", controlBg);
+        UIManager.put("PopupMenu.background", popupBg);
+        UIManager.put("PopupMenu.borderColor", borderCol);
+        UIManager.put("PopupMenu.arc", 12);
+        UIManager.put("Menu.background", popupBg);
+        UIManager.put("MenuItem.background", popupBg);
+        UIManager.put("CheckBoxMenuItem.background", popupBg);
+        UIManager.put("Tree.background", new ColorUIResource(currentPreset.getTableBg()));
+        UIManager.put("List.background", new ColorUIResource(currentPreset.getTableBg()));
+        UIManager.put("Component.borderColor", borderCol);
+        UIManager.put("Separator.foreground", borderCol);
+        UIManager.put("TitlePane.background", panelBg);
+        UIManager.put("TitlePane.inactiveBackground", panelBg);
+        UIManager.put("ScrollBar.track", panelBg);
     }
 
     /**

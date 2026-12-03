@@ -72,13 +72,17 @@ public class SessionTabBar extends JPanel implements SessionListener {
             protected void paintComponent(Graphics g) {
                 Graphics2D g2 = (Graphics2D) g.create();
                 try {
-                    g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-                    boolean dark = ThemeManager.isDarkMode();
-                    g2.setColor(dark ? new Color(28, 35, 48) : new Color(236, 242, 249));
-                    g2.fill(new RoundRectangle2D.Float(0, 0, getWidth(), getHeight(), 16, 16));
-                    g2.setColor(dark ? new Color(48, 60, 82) : new Color(203, 213, 225));
-                    g2.setStroke(new BasicStroke(1f));
-                    g2.draw(new RoundRectangle2D.Float(0.5f, 0.5f, getWidth() - 1, getHeight() - 1, 16, 16));
+                    if (ThemeManager.isGlassTheme()) {
+                        GlassSurfacePainter.paintGlassPill(g2, getWidth(), getHeight(), 16f, false, false);
+                    } else {
+                        g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                        boolean dark = ThemeManager.isDarkMode();
+                        g2.setColor(dark ? new Color(28, 35, 48) : new Color(236, 242, 249));
+                        g2.fill(new RoundRectangle2D.Float(0, 0, getWidth(), getHeight(), 16, 16));
+                        g2.setColor(dark ? new Color(48, 60, 82) : new Color(203, 213, 225));
+                        g2.setStroke(new BasicStroke(1f));
+                        g2.draw(new RoundRectangle2D.Float(0.5f, 0.5f, getWidth() - 1, getHeight() - 1, 16, 16));
+                    }
                 } finally {
                     g2.dispose();
                 }
@@ -117,30 +121,34 @@ public class SessionTabBar extends JPanel implements SessionListener {
             protected void paintComponent(Graphics g) {
                 Graphics2D g2 = (Graphics2D) g.create();
                 try {
-                    g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-                    boolean dark = ThemeManager.isDarkMode();
-
-                    if (isActive && !isDetached) {
-                        // Active tab highlight
-                        g2.setColor(dark ? new Color(30, 48, 77) : new Color(224, 238, 255));
-                        g2.fill(new RoundRectangle2D.Float(0, 0, getWidth(), getHeight(), 16, 16));
-                        g2.setColor(ThemeManager.getPrimaryActionColor());
-                        g2.setStroke(new BasicStroke(1.5f));
-                        g2.draw(new RoundRectangle2D.Float(0.75f, 0.75f, getWidth() - 1.5f, getHeight() - 1.5f, 16, 16));
-                    } else if (isDetached) {
-                        // Detached floating state
-                        g2.setColor(dark ? new Color(25, 30, 40) : new Color(241, 245, 249));
-                        g2.fill(new RoundRectangle2D.Float(0, 0, getWidth(), getHeight(), 16, 16));
-                        g2.setColor(dark ? new Color(75, 85, 99) : new Color(203, 213, 225));
-                        g2.setStroke(new BasicStroke(1f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND, 1f, new float[]{3f, 3f}, 0f));
-                        g2.draw(new RoundRectangle2D.Float(0.5f, 0.5f, getWidth() - 1, getHeight() - 1, 16, 16));
+                    if (ThemeManager.isGlassTheme()) {
+                        GlassSurfacePainter.paintGlassPill(g2, getWidth(), getHeight(), 16f, isActive, isDetached);
                     } else {
-                        // Inactive tab
-                        g2.setColor(dark ? new Color(28, 35, 48) : new Color(236, 242, 249));
-                        g2.fill(new RoundRectangle2D.Float(0, 0, getWidth(), getHeight(), 16, 16));
-                        g2.setColor(dark ? new Color(48, 60, 82) : new Color(203, 213, 225));
-                        g2.setStroke(new BasicStroke(1f));
-                        g2.draw(new RoundRectangle2D.Float(0.5f, 0.5f, getWidth() - 1, getHeight() - 1, 16, 16));
+                        g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                        boolean dark = ThemeManager.isDarkMode();
+
+                        if (isActive && !isDetached) {
+                            // Active tab highlight
+                            g2.setColor(dark ? new Color(30, 48, 77) : new Color(224, 238, 255));
+                            g2.fill(new RoundRectangle2D.Float(0, 0, getWidth(), getHeight(), 16, 16));
+                            g2.setColor(ThemeManager.getPrimaryActionColor());
+                            g2.setStroke(new BasicStroke(1.5f));
+                            g2.draw(new RoundRectangle2D.Float(0.75f, 0.75f, getWidth() - 1.5f, getHeight() - 1.5f, 16, 16));
+                        } else if (isDetached) {
+                            // Detached floating state
+                            g2.setColor(dark ? new Color(25, 30, 40) : new Color(241, 245, 249));
+                            g2.fill(new RoundRectangle2D.Float(0, 0, getWidth(), getHeight(), 16, 16));
+                            g2.setColor(dark ? new Color(75, 85, 99) : new Color(203, 213, 225));
+                            g2.setStroke(new BasicStroke(1f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND, 1f, new float[]{3f, 3f}, 0f));
+                            g2.draw(new RoundRectangle2D.Float(0.5f, 0.5f, getWidth() - 1, getHeight() - 1, 16, 16));
+                        } else {
+                            // Inactive tab
+                            g2.setColor(dark ? new Color(28, 35, 48) : new Color(236, 242, 249));
+                            g2.fill(new RoundRectangle2D.Float(0, 0, getWidth(), getHeight(), 16, 16));
+                            g2.setColor(dark ? new Color(48, 60, 82) : new Color(203, 213, 225));
+                            g2.setStroke(new BasicStroke(1f));
+                            g2.draw(new RoundRectangle2D.Float(0.5f, 0.5f, getWidth() - 1, getHeight() - 1, 16, 16));
+                        }
                     }
                 } finally {
                     g2.dispose();
