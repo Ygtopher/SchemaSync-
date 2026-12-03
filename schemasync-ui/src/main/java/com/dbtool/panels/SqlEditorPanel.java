@@ -725,7 +725,21 @@ public class SqlEditorPanel extends JPanel {
                 tabBtn.setBackground(new Color(52, 101, 164));
                 tabBtn.setForeground(Color.WHITE);
             }
+            tabBtn.setToolTipText("Right-click to rename this query tab");
             tabBtn.addActionListener(e -> switchToScratchpad(idx));
+
+            JPopupMenu scratchMenu = new JPopupMenu();
+            JMenuItem mRename = new JMenuItem("✏️ Rename Tab...");
+            mRename.addActionListener(e -> promptRenameScratchpad(idx));
+            scratchMenu.add(mRename);
+            if (scratchpadTitles.size() > 1) {
+                scratchMenu.addSeparator();
+                JMenuItem mClose = new JMenuItem("Close Tab");
+                mClose.addActionListener(e -> closeScratchpad(idx));
+                scratchMenu.add(mClose);
+            }
+            tabBtn.setComponentPopupMenu(scratchMenu);
+
             scratchpadTabBar.add(tabBtn);
 
             if (scratchpadTitles.size() > 1) {
@@ -777,6 +791,34 @@ public class SqlEditorPanel extends JPanel {
         }
         rebuildScratchpadTabBar();
         editor.requestFocusInWindow();
+    }
+
+    private void promptRenameScratchpad(int index) {
+        if (index < 0 || index >= scratchpadTitles.size()) return;
+        String current = scratchpadTitles.get(index);
+        Object input = JOptionPane.showInputDialog(
+                this,
+                "Enter a new name for this SQL tab:",
+                "Rename Tab",
+                JOptionPane.PLAIN_MESSAGE,
+                null,
+                null,
+                current
+        );
+        if (input != null) {
+            String trimmed = input.toString().trim();
+            if (!trimmed.isEmpty()) {
+                renameScratchpad(index, trimmed);
+            }
+        }
+    }
+
+    public void renameScratchpad(int index, String newTitle) {
+        if (index < 0 || index >= scratchpadTitles.size() || newTitle == null) return;
+        String trimmed = newTitle.trim();
+        if (trimmed.isEmpty()) return;
+        scratchpadTitles.set(index, trimmed);
+        rebuildScratchpadTabBar();
     }
 
     private void closeScratchpad(int index) {

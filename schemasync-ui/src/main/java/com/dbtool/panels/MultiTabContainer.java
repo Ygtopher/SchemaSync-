@@ -18,6 +18,8 @@ public class MultiTabContainer<T extends JPanel> extends JPanel {
     private final String baseTitle;
     private int tabCount = 1;
     private final List<T> tabs = new ArrayList<>();
+    private final java.util.Map<T, JLabel> tabTitleLabels = new java.util.IdentityHashMap<>();
+    private final java.util.Map<T, String> defaultTabTitles = new java.util.IdentityHashMap<>();
     private final JButton closeAllBtn;
 
     private static final String CARD_TABS = "TABS";
@@ -95,6 +97,8 @@ public class MultiTabContainer<T extends JPanel> extends JPanel {
         JPanel headerPanel = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
         headerPanel.setOpaque(false);
         JLabel titleLabel = new JLabel(title);
+        tabTitleLabels.put(newPanel, titleLabel);
+        defaultTabTitles.put(newPanel, title);
         JButton closeBtn = new JButton("✕") {
             @Override
             protected void paintComponent(Graphics g) {
@@ -131,14 +135,21 @@ public class MultiTabContainer<T extends JPanel> extends JPanel {
             }
         });
 
-        // Right-click context menu on tab header (Close, Close Others, Close All)
+        // Right-click context menu on tab header (Rename, Reset, Close, Close Others, Close All)
         JPopupMenu tabMenu = new JPopupMenu();
+        JMenuItem mRename = new JMenuItem("✏️ Rename Tab...");
+        mRename.addActionListener(e -> promptRenameTab(newPanel));
+        JMenuItem mResetName = new JMenuItem("↺ Reset Tab Name");
+        mResetName.addActionListener(e -> resetTabTitle(newPanel));
         JMenuItem mClose = new JMenuItem("Close Tab");
         mClose.addActionListener(e -> closeTab(newPanel));
         JMenuItem mCloseOthers = new JMenuItem("Close Other Tabs");
         mCloseOthers.addActionListener(e -> closeOtherTabs(newPanel));
         JMenuItem mCloseAll = new JMenuItem("Close All Tabs");
         mCloseAll.addActionListener(e -> confirmAndClearAllTabs());
+        tabMenu.add(mRename);
+        tabMenu.add(mResetName);
+        tabMenu.addSeparator();
         tabMenu.add(mClose);
         tabMenu.add(mCloseOthers);
         tabMenu.addSeparator();
@@ -150,6 +161,9 @@ public class MultiTabContainer<T extends JPanel> extends JPanel {
                 if (SwingUtilities.isMiddleMouseButton(e)) {
                     closeTab(newPanel);
                 } else if (e.isPopupTrigger()) {
+                    String defTitle = defaultTabTitles.get(newPanel);
+                    String curTitle = getTabTitle(newPanel);
+                    mResetName.setEnabled(defTitle != null && !defTitle.equals(curTitle));
                     tabMenu.show(e.getComponent(), e.getX(), e.getY());
                 } else if (SwingUtilities.isLeftMouseButton(e)) {
                     int idx = tabbedPane.indexOfComponent(tabPanel);
@@ -159,6 +173,9 @@ public class MultiTabContainer<T extends JPanel> extends JPanel {
             @Override
             public void mouseReleased(MouseEvent e) {
                 if (e.isPopupTrigger()) {
+                    String defTitle = defaultTabTitles.get(newPanel);
+                    String curTitle = getTabTitle(newPanel);
+                    mResetName.setEnabled(defTitle != null && !defTitle.equals(curTitle));
                     tabMenu.show(e.getComponent(), e.getX(), e.getY());
                 }
             }
@@ -178,6 +195,8 @@ public class MultiTabContainer<T extends JPanel> extends JPanel {
         int idx = tabs.indexOf(panel);
         if (idx >= 0) {
             tabs.remove(idx);
+            tabTitleLabels.remove(panel);
+            defaultTabTitles.remove(panel);
             if (idx < tabbedPane.getTabCount()) {
                 tabbedPane.removeTabAt(idx);
             }
@@ -251,9 +270,65 @@ public class MultiTabContainer<T extends JPanel> extends JPanel {
         }
     }
 
+    public void promptRenameTab(T tab) {
+        if (tab == null) return;
+        String current = getTabTitle(tab);
+        Object input = JOptionPane.showInputDialog(
+                this,
+                "Enter a new name for this tab:",
+                "Rename Tab",
+                JOptionPane.PLAIN_MESSAGE,
+                null,
+                null,
+                current
+        );
+        if (input != null) {
+            String trimmed = input.toString().trim();
+            if (!trimmed.isEmpty()) {
+                setTabTitle(tab, trimmed);
+            }
+        }
+    }
+
+    public String getTabTitle(T tab) {
+        if (tab == null) return "";
+        JLabel lbl = tabTitleLabels.get(tab);
+        if (lbl != null) return lbl.getText();
+        int idx = tabs.indexOf(tab);
+        return (idx >= 0 && idx < tabbedPane.getTabCount()) ? tabbedPane.getTitleAt(idx) : "";
+    }
+
+    public void setTabTitle(T tab, String newTitle) {
+        if (tab == null || newTitle == null) return;
+        String trimmed = newTitle.trim();
+        if (trimmed.isEmpty()) return;
+        JLabel lbl = tabTitleLabels.get(tab);
+        if (lbl != null) {
+            lbl.setText(trimmed);
+            lbl.setToolTipText(trimmed);
+        }
+        int idx = tabs.indexOf(tab);
+        if (idx >= 0 && idx < tabbedPane.getTabCount()) {
+            tabbedPane.setTitleAt(idx, trimmed);
+            tabbedPane.setToolTipTextAt(idx, trimmed);
+        }
+        tabbedPane.revalidate();
+        tabbedPane.repaint();
+    }
+
+    public void resetTabTitle(T tab) {
+        if (tab == null) return;
+        String defTitle = defaultTabTitles.get(tab);
+        if (defTitle != null) {
+            setTabTitle(tab, defTitle);
+        }
+    }
+
     public void clearAllTabs() {
         tabbedPane.removeAll();
         tabs.clear();
+        tabTitleLabels.clear();
+        defaultTabTitles.clear();
         tabCount = 1;
         updateEmptyState();
     }

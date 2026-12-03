@@ -145,23 +145,32 @@ public class SessionWorkspaceIsolationTest {
                 assertEquals("ad_cli", browse1.browseTableDropdown.getSelectedItem());
                 assertEquals(1, browse1.captureBrowseState().wheres.size());
 
-                // Detach session -> detached window must preserve SQL query, selected table, and WHERE filter!
+                // Detach session -> detached window must preserve SQL query, selected table, WHERE filter, and custom tab names!
+                mainWindow.getBrowseTabContainer().setTabTitle(browse1, "Clients (ad_cli)");
+                mainWindow.getSqlEditorPanel().renameScratchpad(0, "Client Lookup");
+                assertEquals("Clients (ad_cli)", mainWindow.getBrowseTabContainer().getTabTitle(browse1));
+
                 mainWindow.detachSession(s1);
                 Main detached = s1.getDetachedWindow();
                 assertNotNull(detached, "Detached window must be created");
                 assertTrue(s1.isDetached());
                 assertEquals(initialQuery, detached.getSqlEditorPanel().getEditorText(),
                         "Detached window must preserve the SQL query from before detaching");
+                assertEquals("Client Lookup", detached.getSqlEditorPanel().captureScratchpadState().titles.get(0),
+                        "Detached window must preserve renamed SQL scratchpad title");
                 Main.BrowseTab detachedBrowse = detached.getBrowseTabContainer().getActiveTab();
                 assertNotNull(detachedBrowse);
+                assertEquals("Clients (ad_cli)", detached.getBrowseTabContainer().getTabTitle(detachedBrowse),
+                        "Detached window must preserve renamed Browse tab title");
                 assertEquals("ad_cli", detachedBrowse.browseTableDropdown.getSelectedItem(),
                         "Detached window must preserve the selected Browse table");
                 assertEquals(1, detachedBrowse.captureBrowseState().wheres.size(),
                         "Detached window must preserve active Browse WHERE filters");
 
-                // Edit query inside detached window and re-attach back to Main -> edits must carry back!
+                // Edit query & rename tab inside detached window and re-attach back to Main -> edits must carry back!
                 String updatedQuery = "SELECT id_client, nom FROM ad_cli WHERE n_guichet = 17;";
                 detached.getSqlEditorPanel().setEditorText(updatedQuery);
+                detached.getBrowseTabContainer().setTabTitle(detachedBrowse, "Gicumbi Clients");
                 detached.reattachToMain();
             } catch (Throwable t) {
                 failure.set(t);
@@ -176,6 +185,11 @@ public class SessionWorkspaceIsolationTest {
                         "Re-attaching must bring back SQL edits made in the detached window");
                 Main.BrowseTab reattachedBrowse = mainWindow.getBrowseTabContainer().getActiveTab();
                 assertNotNull(reattachedBrowse);
+                assertEquals("Gicumbi Clients", mainWindow.getBrowseTabContainer().getTabTitle(reattachedBrowse),
+                        "Re-attaching must preserve custom Browse tab title edited in detached window");
+                mainWindow.getBrowseTabContainer().resetTabTitle(reattachedBrowse);
+                assertEquals("Browse 1", mainWindow.getBrowseTabContainer().getTabTitle(reattachedBrowse),
+                        "Resetting tab title must restore default Browse 1 label");
                 assertEquals("ad_cli", reattachedBrowse.browseTableDropdown.getSelectedItem(),
                         "Re-attaching must preserve the Browse table");
                 assertEquals(1, reattachedBrowse.captureBrowseState().wheres.size(),

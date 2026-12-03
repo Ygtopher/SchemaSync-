@@ -1033,6 +1033,28 @@ public class DualDatabaseComparePanel extends JPanel {
         });
 
         JPopupMenu tabMenu = new JPopupMenu();
+        JMenuItem mRename = new JMenuItem("✏️ Rename Tab...");
+        mRename.addActionListener(e -> {
+            Object input = JOptionPane.showInputDialog(
+                    this,
+                    "Enter a new name for this tab:",
+                    "Rename Tab",
+                    JOptionPane.PLAIN_MESSAGE,
+                    null,
+                    null,
+                    titleLbl.getText()
+            );
+            if (input != null) {
+                String trimmed = input.toString().trim();
+                if (!trimmed.isEmpty()) {
+                    titleLbl.setText(trimmed);
+                    int tabIdx = dataCompareTabbedPane.indexOfComponent(tab);
+                    if (tabIdx >= 0) {
+                        dataCompareTabbedPane.setTitleAt(tabIdx, trimmed);
+                    }
+                }
+            }
+        });
         JMenuItem mClose = new JMenuItem("Close Tab");
         mClose.addActionListener(e -> closeDataCompareTab(tab));
         JMenuItem mCloseOthers = new JMenuItem("Close Other Tabs");
@@ -1043,6 +1065,8 @@ public class DualDatabaseComparePanel extends JPanel {
         });
         JMenuItem mCloseAll = new JMenuItem("Close All Tabs");
         mCloseAll.addActionListener(e -> confirmAndCloseAllDataCompareTabs());
+        tabMenu.add(mRename);
+        tabMenu.addSeparator();
         tabMenu.add(mClose);
         tabMenu.add(mCloseOthers);
         tabMenu.addSeparator();

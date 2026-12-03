@@ -32,7 +32,7 @@ import com.dbtool.session.SessionManager;
 import com.dbtool.ui.components.SessionTabBar;
 
 public class Main extends JFrame {
-    public static final String APP_VERSION = "2.4.19";
+    public static final String APP_VERSION = "2.4.20";
     private JTabbedPane tabbedPane;
     private com.dbtool.panels.MultiTabContainer<BrowseTab> browseTabContainer;
     private com.dbtool.panels.MultiTabContainer<VisualJoinTab> joinTabContainer;
@@ -840,8 +840,10 @@ public class Main extends JFrame {
     public static class WorkspaceTransferState {
         public SqlEditorPanel.SqlScratchpadState sqlScratchpads;
         public final List<com.dbtool.model.SessionSnapshot.BrowseState> browseTabs = new ArrayList<>();
+        public final List<String> browseTabTitles = new ArrayList<>();
         public int activeBrowseTabIndex = 0;
         public final List<com.dbtool.model.VisualJoinState> joinTabs = new ArrayList<>();
+        public final List<String> joinTabTitles = new ArrayList<>();
         public int activeJoinTabIndex = 0;
         public int selectedMainTabIndex = 0;
         public String compareQueryA;
@@ -866,12 +868,14 @@ public class Main extends JFrame {
         if (browseContainer != null) {
             for (BrowseTab tab : browseContainer.getTabs()) {
                 state.browseTabs.add(tab.captureBrowseState());
+                state.browseTabTitles.add(browseContainer.getTabTitle(tab));
             }
             state.activeBrowseTabIndex = Math.max(0, browseContainer.getSelectedIndex());
         }
         if (joinContainer != null) {
             for (VisualJoinTab tab : joinContainer.getTabs()) {
                 state.joinTabs.add(tab.captureJoinState());
+                state.joinTabTitles.add(joinContainer.getTabTitle(tab));
             }
             state.activeJoinTabIndex = Math.max(0, joinContainer.getSelectedIndex());
         }
@@ -903,11 +907,15 @@ public class Main extends JFrame {
             sqlEditorPanel.restoreScratchpadState(state.sqlScratchpads);
         }
 
-        // 2. Restore Browse & Search tabs (table, WHERE filters, ORDER BY, columns, limit)
+        // 2. Restore Browse & Search tabs (table, WHERE filters, ORDER BY, columns, limit, custom tab title)
         if (browseTabContainer != null && !state.browseTabs.isEmpty()) {
             browseTabContainer.clearAllTabs();
-            for (com.dbtool.model.SessionSnapshot.BrowseState bs : state.browseTabs) {
+            for (int i = 0; i < state.browseTabs.size(); i++) {
+                com.dbtool.model.SessionSnapshot.BrowseState bs = state.browseTabs.get(i);
                 BrowseTab tab = browseTabContainer.addNewTabAndGet();
+                if (i < state.browseTabTitles.size() && state.browseTabTitles.get(i) != null && !state.browseTabTitles.get(i).isEmpty()) {
+                    browseTabContainer.setTabTitle(tab, state.browseTabTitles.get(i));
+                }
                 tab.refreshTables();
                 tab.restoreBrowseState(bs);
                 if (dbManager != null && dbManager.isConnected() && bs.tableName != null && !bs.tableName.trim().isEmpty()) {
@@ -917,11 +925,15 @@ public class Main extends JFrame {
             browseTabContainer.setSelectedIndex(state.activeBrowseTabIndex);
         }
 
-        // 3. Restore Visual Join Builder tabs
+        // 3. Restore Visual Join Builder tabs (including custom tab title)
         if (joinTabContainer != null && !state.joinTabs.isEmpty()) {
             joinTabContainer.clearAllTabs();
-            for (com.dbtool.model.VisualJoinState js : state.joinTabs) {
+            for (int i = 0; i < state.joinTabs.size(); i++) {
+                com.dbtool.model.VisualJoinState js = state.joinTabs.get(i);
                 VisualJoinTab tab = joinTabContainer.addNewTabAndGet();
+                if (i < state.joinTabTitles.size() && state.joinTabTitles.get(i) != null && !state.joinTabTitles.get(i).isEmpty()) {
+                    joinTabContainer.setTabTitle(tab, state.joinTabTitles.get(i));
+                }
                 tab.refreshTables();
                 tab.restoreJoinState(js);
                 if (dbManager != null && dbManager.isConnected() && js.baseTable != null && !js.baseTable.trim().isEmpty()) {

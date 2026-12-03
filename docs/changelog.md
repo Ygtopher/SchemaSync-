@@ -1,8 +1,26 @@
 # SchemaSync Changelog & Version History
 
-**Current Version:** 2.4.19  
+**Current Version:** 2.4.20  
 **Author:** NSENGIYUMVA Christophe  
 *Copyright © 2026 NSENGIYUMVA Christophe. All rights reserved.*
+
+---
+
+## [v2.4.20] - 2026-12-03
+### Right-Click Tab Renaming Across All Workspaces
+
+#### ✨ New Feature: Rename Open Tabs (`MultiTabContainer`, `SqlEditorPanel`, `DualDatabaseComparePanel`, `SshTerminalPanel`, `Main`)
+* **Browse & Search / Visual Join Builder (`MultiTabContainer`):**
+  * Added **`✏️ Rename Tab...`** and **`↺ Reset Tab Name`** to the right-click context menu on every tab header (`Browse 1`, `Join 1`, etc.), allowing you to label open tabs with clear names (e.g., `Clients (ad_cli)`, `Gicumbi Loans`) for instant identification.
+  * `↺ Reset Tab Name` is automatically enabled whenever a tab has a custom title and cleanly restores its default label (`Browse 1`, `Join 1`, etc.).
+* **SQL Editor Scratchpad Tabs (`SqlEditorPanel`):**
+  * Added a right-click context menu with **`✏️ Rename Tab...`** (and `Close Tab` when multiple scratchpads are open) on every SQL scratchpad tab (`Query 1`, `Query 2`, ...).
+* **Dual DB Compare & SSH Terminals (`DualDatabaseComparePanel`, `SshTerminalPanel`):**
+  * Added **`✏️ Rename Tab...`** to the right-click context menu on Data Comparison tabs (`Compare Session 1`, ...) and SSH Terminal tabs (`Terminal 1`, ...).
+* **Preserved Across Multi-Database Switching, Detach (`↗`) & Re-Attach (`↙`):**
+  * Extended `WorkspaceTransferState` (`browseTabTitles`, `joinTabTitles`, plus `SqlScratchpadState.titles`) so all custom tab names survive switching database tabs, detaching into standalone windows, and re-attaching back to the main window.
+* **Automated Test Coverage (`SessionWorkspaceIsolationTest`):**
+  * Verified custom Browse & SQL scratchpad tab renaming, reset-to-default, and full round-trip title preservation across Detach & Re-attach.
 
 ---
 

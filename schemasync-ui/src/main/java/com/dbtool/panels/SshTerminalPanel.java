@@ -116,6 +116,56 @@ public class SshTerminalPanel extends JPanel {
         JLabel lbl = new JLabel(title);
         lbl.setFont(com.dbtool.util.ThemeManager.getUiFont(Font.PLAIN, 12));
 
+        JPopupMenu tabMenu = new JPopupMenu();
+        JMenuItem mRename = new JMenuItem("✏️ Rename Tab...");
+        mRename.addActionListener(e -> {
+            Object input = JOptionPane.showInputDialog(
+                    this,
+                    "Enter a new name for this terminal tab:",
+                    "Rename Tab",
+                    JOptionPane.PLAIN_MESSAGE,
+                    null,
+                    null,
+                    lbl.getText()
+            );
+            if (input != null) {
+                String trimmed = input.toString().trim();
+                if (!trimmed.isEmpty()) {
+                    lbl.setText(trimmed);
+                    int idx = tabbedPane.indexOfComponent(session);
+                    if (idx >= 0) tabbedPane.setTitleAt(idx, trimmed);
+                }
+            }
+        });
+        JMenuItem mDetach = new JMenuItem("🗗 Detach Terminal");
+        mDetach.addActionListener(e -> detachSession(session));
+        JMenuItem mClose = new JMenuItem("Close Terminal");
+        mClose.addActionListener(e -> closeSession(session));
+        tabMenu.add(mRename);
+        tabMenu.addSeparator();
+        tabMenu.add(mDetach);
+        tabMenu.add(mClose);
+
+        java.awt.event.MouseAdapter popupTrigger = new java.awt.event.MouseAdapter() {
+            @Override
+            public void mousePressed(java.awt.event.MouseEvent e) {
+                if (e.isPopupTrigger()) {
+                    tabMenu.show(e.getComponent(), e.getX(), e.getY());
+                } else if (SwingUtilities.isLeftMouseButton(e)) {
+                    int idx = tabbedPane.indexOfComponent(session);
+                    if (idx >= 0) tabbedPane.setSelectedIndex(idx);
+                }
+            }
+            @Override
+            public void mouseReleased(java.awt.event.MouseEvent e) {
+                if (e.isPopupTrigger()) {
+                    tabMenu.show(e.getComponent(), e.getX(), e.getY());
+                }
+            }
+        };
+        header.addMouseListener(popupTrigger);
+        lbl.addMouseListener(popupTrigger);
+
         JButton detachBtn = new JButton("🗗");
         detachBtn.setToolTipText("Detach to standalone window");
         detachBtn.setMargin(new Insets(0, 3, 0, 3));
