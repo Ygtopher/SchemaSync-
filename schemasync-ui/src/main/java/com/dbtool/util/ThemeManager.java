@@ -102,6 +102,8 @@ public class ThemeManager {
     }
 
     private static boolean isDarkMode = true;
+    private static Boolean lastInstalledLafDark = null;
+    private static boolean lastAppliedGlassOverrides = false;
     private static ThemePreset currentPreset = ThemePreset.MIDNIGHT_BLUE;
     private static float uiScaleFactor = 1.0f;
     private static int baseFontSize = 13;
@@ -116,6 +118,7 @@ public class ThemeManager {
     private static final String PREF_KEY_WALLPAPER_PATH = "theme.wallpaperPath";
     private static File preferencesFile = new File(System.getProperty("user.home"), ".dbtool/ui_preferences.properties");
     private static volatile boolean preferencesLoaded = false;
+    private static volatile boolean syncSaveForTesting = false;
     private static final Map<String, FontUIResource> COMPOSITE_FONT_CACHE = new ConcurrentHashMap<>();
 
     private static final String[] PRIMARY_FONT_KEYS = {
@@ -350,14 +353,14 @@ public class ThemeManager {
         currentPreset = preset;
         isDarkMode = preset.isDark();
         preferencesLoaded = true;
-        savePreferences();
+        savePreferencesAsync();
         applyTheme(toggleButton);
     }
 
     public static void setUiScaleFactor(float scaleFactor, Component toggleButton) {
         uiScaleFactor = Math.max(0.85f, Math.min(1.35f, scaleFactor));
         preferencesLoaded = true;
-        savePreferences();
+        savePreferencesAsync();
         applyTheme(toggleButton);
     }
 
@@ -373,14 +376,14 @@ public class ThemeManager {
             currentPreset = isDarkMode ? ThemePreset.TRANSPARENT_FROSTED_DARK : ThemePreset.TRANSPARENT_FROSTED_LIGHT;
             isDarkMode = currentPreset.isDark();
         }
-        savePreferences();
+        savePreferencesAsync();
         applyTheme(toggleButton);
     }
 
     public static void setWallpaperBackdropEnabled(boolean enabled, Component toggleButton) {
         wallpaperBackdropEnabled = enabled;
         preferencesLoaded = true;
-        savePreferences();
+        savePreferencesAsync();
         applyTheme(toggleButton);
     }
 
@@ -395,7 +398,7 @@ public class ThemeManager {
                 isDarkMode = currentPreset.isDark();
             }
         }
-        savePreferences();
+        savePreferencesAsync();
         applyTheme(toggleButton);
     }
 
@@ -423,12 +426,31 @@ public class ThemeManager {
         preferencesFile = (file != null)
                 ? file
                 : new File(System.getProperty("user.home"), ".dbtool/ui_preferences.properties");
+        syncSaveForTesting = (file != null);
         preferencesLoaded = false;
     }
 
+    private static final java.util.concurrent.ExecutorService PREF_SAVER =
+            java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
+                Thread t = new Thread(r, "SchemaSync-PrefSaver");
+                t.setDaemon(true);
+                return t;
+            });
+
     /**
-     * Persists the active theme preset and UI zoom factor to disk so the next launch
-     * automatically restores the user's most recent appearance settings.
+     * Schedules asynchronous persistence of theme preferences so theme switching never blocks the EDT.
+     */
+    public static void savePreferencesAsync() {
+        if (syncSaveForTesting) {
+            savePreferences();
+        } else {
+            PREF_SAVER.submit(ThemeManager::savePreferences);
+        }
+    }
+
+    /**
+     * Persists the active theme preset, UI zoom factor, and transparent frosted glass settings to disk
+     * synchronously (used on window close and in unit tests).
      */
     public static synchronized void savePreferences() {
         try {
@@ -619,25 +641,39 @@ public class ThemeManager {
 
     private static void applyTheme(Component toggleButton) {
         try {
-            // Reset any prior Glass developer-default overrides before installing the new LAF
-            // so switching from Light Glass -> Dark (or Dark Glass -> Light) never leaves stale colors.
-            clearGlassUiDefaults();
+            boolean polarityChanged = (lastInstalledLafDark == null || lastInstalledLafDark != isDarkMode);
+            boolean needGlassReset = lastAppliedGlassOverrides && (polarityChanged || getGlassStyle() == GlassStyle.NONE);
+
+            // Reset any prior Glass developer-default overrides before installing/updating LAF
+            if (needGlassReset || polarityChanged) {
+                clearGlassUiDefaults();
+            }
+
+            if (polarityChanged || needGlassReset) {
+                // Reinstall FlatLaf base defaults only when Dark<->Light flips or leaving a Glass theme
+                // (avoids expensive full-LAF UIDefaults reconstruction on Dark->Dark or Light->Light switches).
+                if (isDarkMode) {
+                    UIManager.setLookAndFeel(new FlatMacDarkLaf());
+                } else {
+                    UIManager.setLookAndFeel(new FlatMacLightLaf());
+                }
+                lastInstalledLafDark = isDarkMode;
+            }
 
             if (isDarkMode) {
-                UIManager.setLookAndFeel(new FlatMacDarkLaf());
                 UIManager.put("ScrollBar.thumb", new ColorUIResource(new Color(95, 105, 125)));
                 UIManager.put("ScrollBar.hoverThumb", new ColorUIResource(new Color(140, 155, 180)));
                 UIManager.put("ScrollBar.pressedThumb", new ColorUIResource(currentPreset.getAccentColor()));
                 UIManager.put("ScrollBar.track", new ColorUIResource(new Color(22, 25, 32)));
                 if (toggleButton instanceof AbstractButton ab) ab.setText("🎨 Theme ▾");
             } else {
-                UIManager.setLookAndFeel(new FlatMacLightLaf());
                 UIManager.put("ScrollBar.thumb", new ColorUIResource(new Color(165, 175, 190)));
                 UIManager.put("ScrollBar.hoverThumb", new ColorUIResource(new Color(115, 125, 145)));
                 UIManager.put("ScrollBar.pressedThumb", new ColorUIResource(currentPreset.getAccentColor()));
                 UIManager.put("ScrollBar.track", new ColorUIResource(new Color(245, 247, 250)));
                 if (toggleButton instanceof AbstractButton ab) ab.setText("🎨 Theme ▾");
             }
+            lastAppliedGlassOverrides = (getGlassStyle() != GlassStyle.NONE);
 
             // Sleek modern borderless pill scrollbars (8px, no clunky arrow buttons)
             UIManager.put("ScrollBar.width", 9);
@@ -774,9 +810,12 @@ public class ThemeManager {
                 }
             }
 
-            repaintAllVisibleWindows();
-            // When Windows toggles WS_EX_LAYERED or DWM backdrop on a live Direct3D HWND,
-            // schedule a full-frame RepaintManager dirty pass on the next EDT tick so zero blank regions remain.
+            // Let Swing coalesce the repaint on the EDT instead of blocking synchronously with paintDirtyRegions()
+            for (Window window : Window.getWindows()) {
+                if (window.isDisplayable() && window.isVisible()) {
+                    window.repaint();
+                }
+            }
             if (anyNativeStyleChanged) {
                 SwingUtilities.invokeLater(ThemeManager::repaintAllVisibleWindows);
             }
@@ -786,19 +825,16 @@ public class ThemeManager {
     }
 
     /**
-     * Forces a clean full-window repaint across all visible windows, marking each JRootPane
-     * completely dirty so Windows D3D/layered surface transitions never leave half-painted regions.
+     * Schedules a clean full-window repaint across all visible windows (used after minimize/restore
+     * or WS_EX_LAYERED native style transitions).
      */
     public static void repaintAllVisibleWindows() {
         for (Window window : Window.getWindows()) {
             if (!window.isDisplayable() || !window.isVisible()) continue;
             if (window instanceof RootPaneContainer rpc && rpc.getRootPane() != null) {
                 JRootPane rp = rpc.getRootPane();
-                RepaintManager rm = RepaintManager.currentManager(rp);
-                rm.markCompletelyDirty(rp);
-                rp.revalidate();
+                RepaintManager.currentManager(rp).markCompletelyDirty(rp);
                 rp.repaint();
-                rm.paintDirtyRegions();
             }
             window.repaint();
         }

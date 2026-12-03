@@ -32,7 +32,7 @@ import com.dbtool.session.SessionManager;
 import com.dbtool.ui.components.SessionTabBar;
 
 public class Main extends JFrame {
-    public static final String APP_VERSION = "2.4.24";
+    public static final String APP_VERSION = "2.4.25";
     private JTabbedPane tabbedPane;
     private com.dbtool.panels.MultiTabContainer<BrowseTab> browseTabContainer;
     private com.dbtool.panels.MultiTabContainer<VisualJoinTab> joinTabContainer;
@@ -722,7 +722,7 @@ public class Main extends JFrame {
             BrowseTab tab = new BrowseTab();
             tab.refreshTables();
             return tab;
-        });
+        }, false);
     }
 
     private com.dbtool.panels.MultiTabContainer<VisualJoinTab> createJoinTabContainer() {
@@ -730,7 +730,7 @@ public class Main extends JFrame {
             VisualJoinTab tab = new VisualJoinTab();
             tab.refreshTables();
             return tab;
-        });
+        }, false);
     }
 
     private void swapMainTabComponent(Component oldComp, Component newComp) {
@@ -2052,6 +2052,13 @@ public class Main extends JFrame {
 
             @Override
             public void windowActivated(java.awt.event.WindowEvent e) {
+                // Repaint cleanly on Alt+Tab back to SchemaSync (lightweight coalesced repaint, no synchronous block)
+                SwingUtilities.invokeLater(com.dbtool.util.ThemeManager::repaintAllVisibleWindows);
+            }
+        });
+        addWindowFocusListener(new java.awt.event.WindowAdapter() {
+            @Override
+            public void windowGainedFocus(java.awt.event.WindowEvent e) {
                 SwingUtilities.invokeLater(com.dbtool.util.ThemeManager::repaintAllVisibleWindows);
             }
         });

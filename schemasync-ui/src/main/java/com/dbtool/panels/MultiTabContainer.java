@@ -26,6 +26,10 @@ public class MultiTabContainer<T extends JPanel> extends JPanel {
     private static final String CARD_EMPTY = "EMPTY";
 
     public MultiTabContainer(String baseTitle, Supplier<T> tabFactory) {
+        this(baseTitle, tabFactory, true);
+    }
+
+    public MultiTabContainer(String baseTitle, Supplier<T> tabFactory, boolean openInitialTab) {
         this.baseTitle = baseTitle;
         this.tabFactory = tabFactory;
         setLayout(new BorderLayout());
@@ -50,7 +54,11 @@ public class MultiTabContainer<T extends JPanel> extends JPanel {
         add(topPanel, BorderLayout.NORTH);
         add(centerCardPanel, BorderLayout.CENTER);
 
-        addNewTab(); // Start with one tab
+        if (openInitialTab) {
+            addNewTab(); // Start with one tab
+        } else {
+            updateEmptyState();
+        }
     }
 
     private void buildEmptyStatePanel() {

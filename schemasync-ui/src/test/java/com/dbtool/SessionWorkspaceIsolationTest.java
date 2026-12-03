@@ -55,6 +55,8 @@ public class SessionWorkspaceIsolationTest {
             try {
                 SessionManager.getInstance().closeAllSessions();
                 mainWindow = new Main();
+                assertEquals(0, mainWindow.getBrowseTabContainer().getTabs().size(),
+                        "Browse & Search must start with all tabs closed by default");
 
                 // 1. Connect & activate DB #1
                 DatabaseSession s1 = SessionManager.getInstance().registerSession("acb_gicumbi", "SQLITE", db1);
@@ -63,7 +65,7 @@ public class SessionWorkspaceIsolationTest {
                 String queryDb1 = "SELECT * FROM ad_cli WHERE id_client = 701006142;";
                 mainWindow.getSqlEditorPanel().setEditorText(queryDb1);
 
-                Main.BrowseTab browse1 = mainWindow.getBrowseTabContainer().getActiveTab();
+                Main.BrowseTab browse1 = mainWindow.getBrowseTabContainer().addNewTabAndGet();
                 assertNotNull(browse1);
                 browse1.setBrowseTableDropdownValue("ad_cli");
                 browse1.addBrowseWhereRow();
@@ -74,12 +76,12 @@ public class SessionWorkspaceIsolationTest {
                 DatabaseSession s2 = SessionManager.getInstance().registerSession("Sandbox (In-Memory)", "SQLITE", db2);
                 mainWindow.activateSession(s2);
 
-                assertNotSame(browse1, mainWindow.getBrowseTabContainer().getActiveTab(),
+                Main.BrowseTab browse2 = mainWindow.getBrowseTabContainer().addNewTabAndGet();
+                assertNotSame(browse1, browse2,
                         "Second database session must have its own isolated Browse workspace");
 
                 String queryDb2 = "SELECT * FROM sandbox_users;";
                 mainWindow.getSqlEditorPanel().setEditorText(queryDb2);
-                Main.BrowseTab browse2 = mainWindow.getBrowseTabContainer().getActiveTab();
                 assertNotNull(browse2);
                 browse2.setBrowseTableDropdownValue("sandbox_users");
                 assertEquals("sandbox_users", browse2.browseTableDropdown.getSelectedItem());
@@ -138,7 +140,7 @@ public class SessionWorkspaceIsolationTest {
 
                 String initialQuery = "SELECT * FROM ad_cli WHERE n_guichet = 17;";
                 mainWindow.getSqlEditorPanel().setEditorText(initialQuery);
-                Main.BrowseTab browse1 = mainWindow.getBrowseTabContainer().getActiveTab();
+                Main.BrowseTab browse1 = mainWindow.getBrowseTabContainer().addNewTabAndGet();
                 assertNotNull(browse1);
                 browse1.setBrowseTableDropdownValue("ad_cli");
                 browse1.addBrowseWhereRow();
@@ -223,7 +225,7 @@ public class SessionWorkspaceIsolationTest {
                 DatabaseSession s1 = SessionManager.getInstance().registerSession("acb_gicumbi", "SQLITE", db1);
                 mainWindow.activateSession(s1);
 
-                Main.BrowseTab browse1 = mainWindow.getBrowseTabContainer().getActiveTab();
+                Main.BrowseTab browse1 = mainWindow.getBrowseTabContainer().addNewTabAndGet();
                 assertNotNull(browse1);
                 browse1.setBrowseTableDropdownValue("ad_cli");
                 browse1.addBrowseWhereRow();

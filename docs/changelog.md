@@ -1,10 +1,26 @@
 # SchemaSync Changelog & Version History
 
-**Current Version:** 2.4.24  
+**Current Version:** 2.4.25  
 **Author:** NSENGIYUMVA Christophe  
 *Copyright © 2026 NSENGIYUMVA Christophe. All rights reserved.*
 
 ---
+
+## [v2.4.25] - 2026-12-03
+### Fast Theme Switching, Clean Alt+Tab Repaint & Empty Browse/Join Startup
+
+#### ⚡ Faster Theme Switching (`ThemeManager`)
+- **Skipped redundant FlatLaf reinstalls:** `UIManager.setLookAndFeel(new FlatMacDarkLaf() / FlatMacLightLaf())` now runs only when Dark ↔ Light flips or when leaving a Glass theme (`lastInstalledLafDark` / `lastAppliedGlassOverrides`), making Dark → Dark and Light → Light switches noticeably faster.
+- **Asynchronous preference writes:** Theme, zoom, and opacity changes persist via a background daemon thread (`savePreferencesAsync()`) instead of blocking the EDT on disk I/O.
+- **Non-blocking repaints:** Removed synchronous `RepaintManager.paintDirtyRegions()` and `revalidate()` calls during theme switches so Swing coalesces repaints smoothly on the EDT.
+
+#### 🪟 Alt+Tab & Empty Browse/Join Startup (`Main`, `MultiTabContainer`)
+- **Clean Alt+Tab window switching:** Added lightweight `windowActivated` and `windowGainedFocus` listeners in `Main` to schedule a coalesced `ThemeManager.repaintAllVisibleWindows()`, eliminating blank/partial-frame glitches when Alt+Tabbing back to SchemaSync.
+- **Browse & Join closed by default on startup:** Added `MultiTabContainer(..., openInitialTab)` and initialized `createBrowseTabContainer()` and `createJoinTabContainer()` with `openInitialTab = false`, starting SchemaSync with 0 open Browse or Join tabs until you open one (`+ New Browse`, `+ New Join`, or double-clicking a table).
+
+---
+
+
 
 ## [v2.4.24] - 2026-12-03
 ### Windows D3D/DirectDraw Blank-Screen & Minimize/Restore Repaint Fix
