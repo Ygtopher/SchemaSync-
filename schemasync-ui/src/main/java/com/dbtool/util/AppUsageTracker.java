@@ -52,6 +52,7 @@ public class AppUsageTracker {
 
         // 2. Daily Trends & Hot Tables
         public Map<String, Long> dailyQueryCounts = new LinkedHashMap<>();
+        public Map<String, Long> hourlyQueryCounts = new LinkedHashMap<>();
         public Map<String, Long> queriedTableCounts = new LinkedHashMap<>();
 
         // 3. Safety, Linter & Governance Telemetry
@@ -150,6 +151,7 @@ public class AppUsageTracker {
         }
         if (d.recentLatenciesMs == null) d.recentLatenciesMs = new ArrayList<>();
         if (d.dailyQueryCounts == null) d.dailyQueryCounts = new LinkedHashMap<>();
+        if (d.hourlyQueryCounts == null) d.hourlyQueryCounts = new LinkedHashMap<>();
         if (d.queriedTableCounts == null) d.queriedTableCounts = new LinkedHashMap<>();
         if (d.engineConnections == null) d.engineConnections = new LinkedHashMap<>();
         if (d.featureUsageCounts == null) d.featureUsageCounts = new LinkedHashMap<>();
@@ -261,6 +263,12 @@ public class AppUsageTracker {
         recordLatencySample(d, trimmed, safeDuration);
         incrementMap(d.dailyQueryCounts, getTodayKey());
         pruneDailyCountsIfNeeded(d.dailyQueryCounts);
+        String hourKey = java.time.LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH"));
+        incrementMap(d.hourlyQueryCounts, hourKey);
+        while (d.hourlyQueryCounts.size() > 48) {
+            Iterator<String> it = d.hourlyQueryCounts.keySet().iterator();
+            if (it.hasNext()) { it.next(); it.remove(); } else break;
+        }
         categorizeQuery(d, trimmed);
         extractAndRecordTables(d, trimmed);
 

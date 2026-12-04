@@ -1,5 +1,6 @@
 package com.dbtool.ui.components;
 
+import com.dbtool.util.AppUsageTracker;
 import com.dbtool.util.ThemeManager;
 
 import javax.swing.*;
@@ -10,8 +11,16 @@ import java.awt.event.MouseEvent;
 import java.awt.geom.Path2D;
 import java.awt.geom.Point2D;
 import java.awt.geom.RoundRectangle2D;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.YearMonth;
+import java.time.format.DateTimeFormatter;
+import java.time.format.TextStyle;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 
 /**
  * High-performance smooth spline area chart with gradient fill, interactive hover crosshair,
@@ -23,9 +32,9 @@ import java.util.List;
 public class SplineAreaChartPanel extends JPanel {
 
     public enum MetricMode {
-        QUERY_VOLUME("Query Volume", new Color(59, 130, 246), "QPS"),
+        QUERY_VOLUME("Query Volume", new Color(59, 130, 246), "queries"),
         AVG_LATENCY("Avg Latency (ms)", new Color(16, 185, 129), "ms"),
-        STORAGE_GROWTH("Storage Growth", new Color(139, 92, 246), "MB");
+        STORAGE_GROWTH("Storage Footprint", new Color(139, 92, 246), "MB");
 
         public final String title;
         public final Color accentColor;
@@ -61,8 +70,13 @@ public class SplineAreaChartPanel extends JPanel {
     }
 
     private MetricMode currentMode = MetricMode.QUERY_VOLUME;
-    private TimeRange currentRange = TimeRange.MONTHS_12;
+    private TimeRange currentRange = TimeRange.DAYS_7;
     private final List<DataPoint> dataPoints = new ArrayList<>();
+
+    // Live telemetry backing state
+    private AppUsageTracker.UsageStatsData liveStats = null;
+    private long liveTotalStorageBytes = 0L;
+    private final List<DataPoint> liveStoragePoints = new ArrayList<>();
 
     // Interactive state
     private int hoveredPointIndex = -1;
@@ -136,63 +150,149 @@ public class SplineAreaChartPanel extends JPanel {
         repaint();
     }
 
+    /**
+     * Updates the chart and telemetry cards with real execution & storage metrics.
+     */
+    public void updateFromLiveStats(AppUsageTracker.UsageStatsData stats, long totalStorageBytes, List<DataPoint> storagePoints) {
+        this.liveStats = stats;
+        this.liveTotalStorageBytes = Math.max(0L, totalStorageBytes);
+        this.liveStoragePoints.clear();
+        if (storagePoints != null) {
+            this.liveStoragePoints.addAll(storagePoints);
+        }
+        loadDefaultData();
+        updateTelemetryValues();
+        repaint();
+    }
+
     private void loadDefaultData() {
         dataPoints.clear();
-        if (currentRange == TimeRange.MONTHS_12) {
-            if (currentMode == MetricMode.QUERY_VOLUME) {
-                dataPoints.add(new DataPoint("Jan 26", 120, "Avg: 4.2ms"));
-                dataPoints.add(new DataPoint("Feb 26", 140, "Avg: 3.8ms"));
-                dataPoints.add(new DataPoint("Mar 26", 190, "Avg: 4.1ms"));
-                dataPoints.add(new DataPoint("Apr 26", 240, "Avg: 5.0ms"));
-                dataPoints.add(new DataPoint("May 26", 310, "Avg: 4.8ms"));
-                dataPoints.add(new DataPoint("Jun 26", 520, "Avg: 6.2ms"));
-                dataPoints.add(new DataPoint("Jul 26", 1850, "Avg: 8.5ms"));
-                dataPoints.add(new DataPoint("Aug 26", 5420, "Peak • Avg: 11.4ms"));
-                dataPoints.add(new DataPoint("Sep 26", 2100, "Avg: 9.1ms"));
-                dataPoints.add(new DataPoint("Oct 26", 450, "Avg: 5.3ms"));
-                dataPoints.add(new DataPoint("Nov 26", 280, "Avg: 4.6ms"));
-            } else if (currentMode == MetricMode.AVG_LATENCY) {
-                dataPoints.add(new DataPoint("Jan 26", 3.2, "P95: 8ms"));
-                dataPoints.add(new DataPoint("Feb 26", 3.5, "P95: 9ms"));
-                dataPoints.add(new DataPoint("Mar 26", 4.1, "P95: 11ms"));
-                dataPoints.add(new DataPoint("Apr 26", 4.5, "P95: 12ms"));
-                dataPoints.add(new DataPoint("May 26", 4.8, "P95: 14ms"));
-                dataPoints.add(new DataPoint("Jun 26", 6.2, "P95: 18ms"));
-                dataPoints.add(new DataPoint("Jul 26", 8.9, "P95: 28ms"));
-                dataPoints.add(new DataPoint("Aug 26", 14.8, "Peak load • P95: 42ms"));
-                dataPoints.add(new DataPoint("Sep 26", 9.2, "P95: 26ms"));
-                dataPoints.add(new DataPoint("Oct 26", 5.1, "P95: 15ms"));
-                dataPoints.add(new DataPoint("Nov 26", 4.3, "P95: 12ms"));
-            } else {
-                dataPoints.add(new DataPoint("Jan 26", 420, "+12 MB"));
-                dataPoints.add(new DataPoint("Feb 26", 480, "+60 MB"));
-                dataPoints.add(new DataPoint("Mar 26", 550, "+70 MB"));
-                dataPoints.add(new DataPoint("Apr 26", 640, "+90 MB"));
-                dataPoints.add(new DataPoint("May 26", 750, "+110 MB"));
-                dataPoints.add(new DataPoint("Jun 26", 890, "+140 MB"));
-                dataPoints.add(new DataPoint("Jul 26", 1080, "+190 MB"));
-                dataPoints.add(new DataPoint("Aug 26", 1340, "+260 MB"));
-                dataPoints.add(new DataPoint("Sep 26", 1410, "+70 MB"));
-                dataPoints.add(new DataPoint("Oct 26", 1460, "+50 MB"));
-                dataPoints.add(new DataPoint("Nov 26", 1490, "+30 MB"));
-            }
-        } else if (currentRange == TimeRange.DAYS_30) {
-            for (int i = 1; i <= 30; i += 3) {
-                double val = 300 + Math.sin(i * 0.4) * 200 + (i == 15 ? 1800 : 0);
-                dataPoints.add(new DataPoint("Day " + i, Math.max(80, val), "30d Window"));
-            }
-        } else if (currentRange == TimeRange.DAYS_7) {
-            String[] days = {"Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"};
-            double[] vals = {620, 840, 1450, 1980, 2450, 920, 540};
-            for (int i = 0; i < days.length; i++) {
-                dataPoints.add(new DataPoint(days[i], vals[i], "7-Day Load"));
-            }
+        AppUsageTracker.UsageStatsData s = liveStats != null ? liveStats : AppUsageTracker.getStats();
+
+        if (currentMode == MetricMode.QUERY_VOLUME) {
+            buildQueryVolumePoints(s);
+        } else if (currentMode == MetricMode.AVG_LATENCY) {
+            buildLatencyPoints(s);
         } else {
-            for (int h = 0; h < 24; h += 3) {
-                double val = 120 + Math.cos(h * 0.3) * 80 + (h == 15 ? 950 : 0);
-                dataPoints.add(new DataPoint(String.format("%02d:00", h), Math.max(30, val), "Hourly"));
+            buildStoragePoints();
+        }
+
+        if (subLabel != null) {
+            if (currentMode == MetricMode.STORAGE_GROWTH) {
+                subLabel.setText(String.format("Live table footprint • %s across %d top tables",
+                        formatBytes(liveTotalStorageBytes), liveStoragePoints.size()));
+            } else {
+                long todayCount = AppUsageTracker.getTodayQueriesCount();
+                subLabel.setText(String.format("Live telemetry • %,d total queries • %,d today",
+                        s.totalQueriesExecuted, todayCount));
             }
         }
+    }
+
+    private void buildQueryVolumePoints(AppUsageTracker.UsageStatsData s) {
+        Map<String, Long> daily = s.dailyQueryCounts != null ? s.dailyQueryCounts : Collections.emptyMap();
+        Map<String, Long> hourly = s.hourlyQueryCounts != null ? s.hourlyQueryCounts : Collections.emptyMap();
+
+        if (currentRange == TimeRange.HOURS_24) {
+            LocalDateTime now = LocalDateTime.now();
+            DateTimeFormatter hourFmt = DateTimeFormatter.ofPattern("yyyy-MM-dd HH");
+            DateTimeFormatter labelFmt = DateTimeFormatter.ofPattern("HH:00");
+            for (int i = 21; i >= 0; i -= 3) {
+                long bucketSum = 0L;
+                for (int h = 0; h < 3; h++) {
+                    LocalDateTime t = now.minusHours(i + (2 - h));
+                    bucketSum += hourly.getOrDefault(t.format(hourFmt), 0L);
+                }
+                LocalDateTime labelTime = now.minusHours(i);
+                dataPoints.add(new DataPoint(labelTime.format(labelFmt), bucketSum, "3h window"));
+            }
+        } else if (currentRange == TimeRange.DAYS_7) {
+            LocalDate today = LocalDate.now();
+            for (int i = 6; i >= 0; i--) {
+                LocalDate d = today.minusDays(i);
+                String key = d.format(DateTimeFormatter.ISO_LOCAL_DATE);
+                long cnt = daily.getOrDefault(key, 0L);
+                String dayName = d.getDayOfWeek().getDisplayName(TextStyle.SHORT, Locale.ENGLISH);
+                dataPoints.add(new DataPoint(dayName, cnt, key));
+            }
+        } else if (currentRange == TimeRange.DAYS_30) {
+            LocalDate today = LocalDate.now();
+            DateTimeFormatter shortFmt = DateTimeFormatter.ofPattern("MM/dd");
+            for (int i = 27; i >= 0; i -= 3) {
+                long sum = 0L;
+                for (int dOff = 0; dOff < 3; dOff++) {
+                    LocalDate d = today.minusDays(i + (2 - dOff));
+                    sum += daily.getOrDefault(d.format(DateTimeFormatter.ISO_LOCAL_DATE), 0L);
+                }
+                LocalDate endDay = today.minusDays(i);
+                dataPoints.add(new DataPoint(endDay.format(shortFmt), sum, "3-day total"));
+            }
+        } else {
+            YearMonth curMonth = YearMonth.now();
+            for (int i = 11; i >= 0; i--) {
+                YearMonth ym = curMonth.minusMonths(i);
+                String prefix = ym.toString(); // yyyy-MM
+                long monthSum = 0L;
+                for (Map.Entry<String, Long> e : daily.entrySet()) {
+                    if (e.getKey() != null && e.getKey().startsWith(prefix) && e.getValue() != null) {
+                        monthSum += e.getValue();
+                    }
+                }
+                String lbl = ym.getMonth().getDisplayName(TextStyle.SHORT, Locale.ENGLISH);
+                dataPoints.add(new DataPoint(lbl, monthSum, prefix));
+            }
+        }
+    }
+
+    private void buildLatencyPoints(AppUsageTracker.UsageStatsData s) {
+        List<Long> samples = s.recentLatenciesMs != null ? s.recentLatenciesMs : Collections.emptyList();
+        if (samples.isEmpty()) {
+            for (int i = 1; i <= 7; i++) {
+                dataPoints.add(new DataPoint("S" + i, 0.0, "No queries yet"));
+            }
+            return;
+        }
+        int buckets = Math.min(10, samples.size());
+        int bucketSize = Math.max(1, (int) Math.ceil(samples.size() / (double) buckets));
+        for (int b = 0; b < buckets; b++) {
+            int start = b * bucketSize;
+            int end = Math.min(samples.size(), start + bucketSize);
+            if (start >= end) break;
+            long sum = 0L;
+            long max = 0L;
+            for (int idx = start; idx < end; idx++) {
+                long v = samples.get(idx);
+                sum += v;
+                if (v > max) max = v;
+            }
+            double avg = sum / (double) (end - start);
+            dataPoints.add(new DataPoint("#" + (b + 1), Math.round(avg * 10.0) / 10.0,
+                    String.format("Avg %.1fms • Max %dms", avg, max)));
+        }
+        if (dataPoints.size() == 1) {
+            DataPoint only = dataPoints.get(0);
+            dataPoints.add(0, new DataPoint("#0", only.value, only.detail));
+        }
+    }
+
+    private void buildStoragePoints() {
+        if (!liveStoragePoints.isEmpty()) {
+            dataPoints.addAll(liveStoragePoints);
+            if (dataPoints.size() == 1) {
+                DataPoint only = dataPoints.get(0);
+                dataPoints.add(new DataPoint("Total", only.value, only.detail));
+            }
+        } else {
+            dataPoints.add(new DataPoint("DB Start", 0.0, "0 MB"));
+            dataPoints.add(new DataPoint("Current", liveTotalStorageBytes / (1024.0 * 1024.0), formatBytes(liveTotalStorageBytes)));
+        }
+    }
+
+    private static String formatBytes(long bytes) {
+        if (bytes < 1024) return bytes + " B";
+        int exp = (int) (Math.log(bytes) / Math.log(1024));
+        char pre = "KMGTPE".charAt(exp - 1);
+        return String.format("%.1f %cB", bytes / Math.pow(1024, exp), pre);
     }
 
     private void initHeaderControls() {
@@ -245,9 +345,9 @@ public class SplineAreaChartPanel extends JPanel {
         timeBox.setBorder(BorderFactory.createLineBorder(ThemeManager.getBorderColor(), 1));
 
         btn24h = createFilterButton("24h", false);
-        btn7d = createFilterButton("7d", false);
+        btn7d = createFilterButton("7d", true);
         btn30d = createFilterButton("30d", false);
-        btn12m = createFilterButton("12m", true);
+        btn12m = createFilterButton("12m", false);
 
         btn24h.addActionListener(e -> setTimeRange(TimeRange.HOURS_24));
         btn7d.addActionListener(e -> setTimeRange(TimeRange.DAYS_7));
@@ -316,14 +416,14 @@ public class SplineAreaChartPanel extends JPanel {
         JPanel row = new JPanel(new GridLayout(1, 4, 10, 0));
         row.setOpaque(false);
 
-        peakValueLabel = new JLabel("5,420 QPS");
-        lowValueLabel = new JLabel("2.8 ms");
-        p99ValueLabel = new JLabel("48.0 ms");
-        rateValueLabel = new JLabel("0.02%");
+        peakValueLabel = new JLabel("0 queries");
+        lowValueLabel = new JLabel("0 today");
+        p99ValueLabel = new JLabel("0 ms (P95)");
+        rateValueLabel = new JLabel("0.00% Error");
 
-        row.add(createTelemetryCard("Peak Throughput", peakValueLabel, ThemeManager.getTextColor()));
-        row.add(createTelemetryCard("Lowest Latency", lowValueLabel, new Color(16, 185, 129)));
-        row.add(createTelemetryCard("99th Percentile", p99ValueLabel, new Color(245, 158, 11)));
+        row.add(createTelemetryCard("Peak / Max", peakValueLabel, ThemeManager.getTextColor()));
+        row.add(createTelemetryCard("Today / Avg", lowValueLabel, new Color(16, 185, 129)));
+        row.add(createTelemetryCard("95th Percentile", p99ValueLabel, new Color(245, 158, 11)));
         row.add(createTelemetryCard("Query Error Rate", rateValueLabel, new Color(16, 185, 129)));
 
         add(row, BorderLayout.SOUTH);
@@ -374,21 +474,31 @@ public class SplineAreaChartPanel extends JPanel {
     }
 
     private void updateTelemetryValues() {
+        if (peakValueLabel == null) return;
+        AppUsageTracker.UsageStatsData s = liveStats != null ? liveStats : AppUsageTracker.getStats();
+        long p95 = AppUsageTracker.getP95LatencyMs();
+        double errRate = s.totalQueriesExecuted > 0 ? (s.failedQueries * 100.0 / s.totalQueriesExecuted) : 0.0;
+        long avgMs = s.totalQueriesExecuted > 0 ? (s.totalQueryDurationMs / s.totalQueriesExecuted) : 0L;
+
         if (currentMode == MetricMode.QUERY_VOLUME) {
-            peakValueLabel.setText("5,420 QPS");
-            lowValueLabel.setText("120 QPS");
-            p99ValueLabel.setText("4,980 QPS");
-            rateValueLabel.setText("0.02% Error");
+            double peak = 0;
+            for (DataPoint dp : dataPoints) {
+                if (dp.value > peak) peak = dp.value;
+            }
+            peakValueLabel.setText(String.format("%,d queries", Math.round(peak)));
+            lowValueLabel.setText(String.format("%,d today", AppUsageTracker.getTodayQueriesCount()));
+            p99ValueLabel.setText(p95 + " ms (P95)");
+            rateValueLabel.setText(String.format("%.2f%% Error", errRate));
         } else if (currentMode == MetricMode.AVG_LATENCY) {
-            peakValueLabel.setText("14.8 ms (Peak)");
-            lowValueLabel.setText("2.8 ms (Min)");
-            p99ValueLabel.setText("42.0 ms (P95)");
-            rateValueLabel.setText("99.98% OK");
+            peakValueLabel.setText(s.maxQueryDurationMs + " ms (Max)");
+            lowValueLabel.setText(avgMs + " ms (Avg)");
+            p99ValueLabel.setText(p95 + " ms (P95)");
+            rateValueLabel.setText(String.format("%.1f%% OK", 100.0 - errRate));
         } else {
-            peakValueLabel.setText("1.49 GB Total");
-            lowValueLabel.setText("+12 MB/mo");
-            p99ValueLabel.setText("+260 MB (Aug)");
-            rateValueLabel.setText("Optimal");
+            peakValueLabel.setText(formatBytes(liveTotalStorageBytes));
+            lowValueLabel.setText(liveStoragePoints.size() + " top tables");
+            p99ValueLabel.setText(p95 + " ms (P95)");
+            rateValueLabel.setText(String.format("%,d queries", s.totalQueriesExecuted));
         }
     }
 

@@ -1,6 +1,7 @@
 package com.dbtool.panels;
 
 import com.dbtool.DatabaseManager;
+import com.dbtool.ui.components.DashboardTelemetryCharts;
 import com.dbtool.ui.components.SplineAreaChartPanel;
 import com.dbtool.ui.components.UiIconFactory;
 import com.dbtool.util.AppUsageTracker;
@@ -94,8 +95,14 @@ public class DashboardPanel extends JPanel {
     private JLabel kpiPoolActiveLabel;
     private JLabel kpiPoolSubLabel;
 
-    // Central Spline Chart
+    // Central Spline Chart & Additional Live Telemetry Charts
     private SplineAreaChartPanel splineChartPanel;
+    private DashboardTelemetryCharts.QueryMixDonutChart queryMixChart;
+    private DashboardTelemetryCharts.LatencyHistogramChart latencyHistogramChart;
+    private DashboardTelemetryCharts.HotTablesBarChart hotTablesChart;
+    private DashboardTelemetryCharts.ActivityHeatmapChart activityHeatmapChart;
+    private DashboardTelemetryCharts.EngineHealthGaugeChart engineHealthChart;
+    private long lastTotalStorageBytes = 0L;
 
     // Actionable Insights Panel
     private JPanel insightsContainer;
@@ -182,6 +189,43 @@ public class DashboardPanel extends JPanel {
         splineChartPanel = new SplineAreaChartPanel();
         chartCard.add(splineChartPanel, BorderLayout.CENTER);
         scrollRoot.add(chartCard);
+        scrollRoot.add(Box.createVerticalStrut(14));
+
+        // 3b. Workload Mix & Latency Distribution Row
+        JPanel analyticsRow1 = new JPanel(new GridLayout(1, 2, 12, 0));
+        analyticsRow1.setOpaque(false);
+        JPanel mixCard = createCardWrapper();
+        queryMixChart = new DashboardTelemetryCharts.QueryMixDonutChart();
+        mixCard.add(queryMixChart, BorderLayout.CENTER);
+        analyticsRow1.add(mixCard);
+
+        JPanel latCard = createCardWrapper();
+        latencyHistogramChart = new DashboardTelemetryCharts.LatencyHistogramChart();
+        latCard.add(latencyHistogramChart, BorderLayout.CENTER);
+        analyticsRow1.add(latCard);
+        scrollRoot.add(analyticsRow1);
+        scrollRoot.add(Box.createVerticalStrut(14));
+
+        // 3c. Hottest Queried Tables & Daily Activity Heatmap Row
+        JPanel analyticsRow2 = new JPanel(new GridLayout(1, 2, 12, 0));
+        analyticsRow2.setOpaque(false);
+        JPanel hotCard = createCardWrapper();
+        hotTablesChart = new DashboardTelemetryCharts.HotTablesBarChart();
+        hotCard.add(hotTablesChart, BorderLayout.CENTER);
+        analyticsRow2.add(hotCard);
+
+        JPanel heatCard = createCardWrapper();
+        activityHeatmapChart = new DashboardTelemetryCharts.ActivityHeatmapChart();
+        heatCard.add(activityHeatmapChart, BorderLayout.CENTER);
+        analyticsRow2.add(heatCard);
+        scrollRoot.add(analyticsRow2);
+        scrollRoot.add(Box.createVerticalStrut(14));
+
+        // 3d. Live Engine Cache & Session Health Gauge
+        JPanel engineHealthCard = createCardWrapper();
+        engineHealthChart = new DashboardTelemetryCharts.EngineHealthGaugeChart();
+        engineHealthCard.add(engineHealthChart, BorderLayout.CENTER);
+        scrollRoot.add(engineHealthCard);
         scrollRoot.add(Box.createVerticalStrut(14));
 
         // 4. Actionable Schema & Performance Insights
@@ -280,6 +324,11 @@ public class DashboardPanel extends JPanel {
         if (splineChartPanel != null) {
             splineChartPanel.applyThemeColors();
         }
+        if (queryMixChart != null) queryMixChart.applyThemeColors();
+        if (latencyHistogramChart != null) latencyHistogramChart.applyThemeColors();
+        if (hotTablesChart != null) hotTablesChart.applyThemeColors();
+        if (activityHeatmapChart != null) activityHeatmapChart.applyThemeColors();
+        if (engineHealthChart != null) engineHealthChart.applyThemeColors();
         // Update dynamic containers IN-PLACE without disk I/O (QueryHistory.load) or rebuilding panels
         if (insightsContainer != null) {
             refreshDynamicThemeTree(insightsContainer, textCol, mutedCol, borderCol);
@@ -949,6 +998,51 @@ public class DashboardPanel extends JPanel {
                     }
                 }
 
+                // Live Engine Cache Hit & Session Activity (PostgreSQL / MySQL)
+                double cacheHitPct = -1.0;
+                int activeSess = 0;
+                int idleSess = 0;
+                if (lowerEngine.contains("postgresql")) {
+                    try (Statement st = conn.createStatement();
+                         ResultSet rs = st.executeQuery(
+                                 "SELECT CASE WHEN (blks_hit + blks_read) > 0 " +
+                                 "THEN ROUND((blks_hit * 100.0 / (blks_hit + blks_read))::numeric, 2) ELSE 100.0 END " +
+                                 "FROM pg_stat_database WHERE datname = current_database()")) {
+                        if (rs.next()) cacheHitPct = rs.getDouble(1);
+                    } catch (Exception ignored) {}
+                    try (Statement st = conn.createStatement();
+                         ResultSet rs = st.executeQuery(
+                                 "SELECT COALESCE(SUM(CASE WHEN state = 'active' THEN 1 ELSE 0 END), 0), " +
+                                 "COALESCE(SUM(CASE WHEN state IS DISTINCT FROM 'active' THEN 1 ELSE 0 END), 0) " +
+                                 "FROM pg_stat_activity WHERE datname = current_database()")) {
+                        if (rs.next()) {
+                            activeSess = rs.getInt(1);
+                            idleSess = rs.getInt(2);
+                        }
+                    } catch (Exception ignored) {}
+                } else if (lowerEngine.contains("mysql") || lowerEngine.contains("mariadb")) {
+                    try (Statement st = conn.createStatement();
+                         ResultSet rs = st.executeQuery(
+                                 "SHOW GLOBAL STATUS WHERE Variable_name IN ('Innodb_buffer_pool_read_requests','Innodb_buffer_pool_reads')")) {
+                        long reqs = 0, reads = 0;
+                        while (rs.next()) {
+                            if ("Innodb_buffer_pool_read_requests".equalsIgnoreCase(rs.getString(1))) reqs = rs.getLong(2);
+                            if ("Innodb_buffer_pool_reads".equalsIgnoreCase(rs.getString(1))) reads = rs.getLong(2);
+                        }
+                        if (reqs + reads > 0) cacheHitPct = (reqs * 100.0) / (reqs + reads);
+                    } catch (Exception ignored) {}
+                    try (Statement st = conn.createStatement();
+                         ResultSet rs = st.executeQuery("SHOW PROCESSLIST")) {
+                        while (rs.next()) {
+                            String cmd = rs.getString("Command");
+                            if ("Sleep".equalsIgnoreCase(cmd)) idleSess++;
+                            else activeSess++;
+                        }
+                    } catch (Exception ignored) {}
+                } else {
+                    activeSess = 1;
+                }
+
                 // Columns and Foreign Keys using in-memory cache
                 int colCount = dbManager.getCachedColumnCount();
                 int fkCount = dbManager.getCachedFkCount();
@@ -996,6 +1090,9 @@ public class DashboardPanel extends JPanel {
                 final long finalTotalRows = totalRows;
                 final long finalTotalBytes1 = totalBytes;
                 final int finalMissingPks = missingPks;
+                final double finalCacheHitPct = cacheHitPct;
+                final int finalActiveSess = activeSess;
+                final int finalIdleSess = idleSess;
 
                 SwingUtilities.invokeLater(() -> {
                     dbNameLabel.setText(finalDbName);
@@ -1014,11 +1111,15 @@ public class DashboardPanel extends JPanel {
                     kpiStorageSizeLabel.setText(formatBytes(finalTotalBytes1));
                     kpiStorageSubLabel.setText(String.format("%,d Est. Rows", finalTotalRows));
 
+                    lastTotalStorageBytes = finalTotalBytes1;
                     currentTopTables.clear();
                     currentTopTables.addAll(top5);
                     populateDefaultStorageBars();
 
                     updateActionableInsights(finalMissingPks);
+                    if (engineHealthChart != null) {
+                        engineHealthChart.updateEngineStats(engine, finalCacheHitPct, finalActiveSess, finalIdleSess);
+                    }
                     refreshUsageStatistics();
                 });
 
@@ -1095,6 +1196,23 @@ public class DashboardPanel extends JPanel {
         int poolActive = dbManager != null && dbManager.isConnected() ? 1 : 0;
         kpiPoolActiveLabel.setText(poolActive + " / 10 Active");
         kpiPoolSubLabel.setText("HikariCP • Safe DML Guard ON");
+
+        // Refresh spline chart with live usage + storage telemetry
+        if (splineChartPanel != null) {
+            List<SplineAreaChartPanel.DataPoint> storagePts = new ArrayList<>();
+            for (TableStorageInfo tsi : currentTopTables) {
+                double mb = Math.round((tsi.sizeBytes / (1024.0 * 1024.0)) * 100.0) / 100.0;
+                storagePts.add(new SplineAreaChartPanel.DataPoint(
+                        tsi.tableName,
+                        mb,
+                        String.format("%s • %,d rows", formatBytes(tsi.sizeBytes), tsi.rowCount)));
+            }
+            splineChartPanel.updateFromLiveStats(stats, lastTotalStorageBytes, storagePts);
+        }
+        if (queryMixChart != null) queryMixChart.updateFromStats(stats);
+        if (latencyHistogramChart != null) latencyHistogramChart.updateFromStats(stats);
+        if (hotTablesChart != null) hotTablesChart.updateFromStats(stats);
+        if (activityHeatmapChart != null) activityHeatmapChart.updateFromStats(stats);
 
         // Refresh recent queries list
         populateRecentQueries();

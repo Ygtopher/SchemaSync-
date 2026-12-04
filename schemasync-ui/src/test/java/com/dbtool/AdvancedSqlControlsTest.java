@@ -152,4 +152,79 @@ public class AdvancedSqlControlsTest {
 
         dbm.connection.close();
     }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    public void testSplineAreaChartPanelUsesLiveStats() throws Exception {
+        com.dbtool.util.AppUsageTracker.UsageStatsData stats = new com.dbtool.util.AppUsageTracker.UsageStatsData();
+        String today = java.time.LocalDate.now().format(java.time.format.DateTimeFormatter.ISO_LOCAL_DATE);
+        stats.dailyQueryCounts.put(today, 17L);
+        stats.totalQueriesExecuted = 17L;
+        stats.successfulQueries = 16L;
+        stats.failedQueries = 1L;
+        stats.totalQueryDurationMs = 170L;
+        stats.maxQueryDurationMs = 45L;
+        stats.recentLatenciesMs.addAll(java.util.List.of(5L, 10L, 15L, 45L));
+
+        com.dbtool.ui.components.SplineAreaChartPanel chart = new com.dbtool.ui.components.SplineAreaChartPanel();
+        java.util.List<com.dbtool.ui.components.SplineAreaChartPanel.DataPoint> storagePts = java.util.List.of(
+                new com.dbtool.ui.components.SplineAreaChartPanel.DataPoint("users", 2.5, "2.5 MB • 1,000 rows"),
+                new com.dbtool.ui.components.SplineAreaChartPanel.DataPoint("orders", 1.2, "1.2 MB • 400 rows")
+        );
+        chart.updateFromLiveStats(stats, 3_879_731L, storagePts);
+
+        java.lang.reflect.Field dpField = com.dbtool.ui.components.SplineAreaChartPanel.class.getDeclaredField("dataPoints");
+        dpField.setAccessible(true);
+        java.util.List<com.dbtool.ui.components.SplineAreaChartPanel.DataPoint> pts =
+                (java.util.List<com.dbtool.ui.components.SplineAreaChartPanel.DataPoint>) dpField.get(chart);
+
+        assertEquals(7, pts.size(), "7d view should have 7 daily buckets");
+        assertEquals(17.0, pts.get(pts.size() - 1).value, 0.001, "Today's bucket should reflect live query count");
+
+        java.lang.reflect.Field peakField = com.dbtool.ui.components.SplineAreaChartPanel.class.getDeclaredField("peakValueLabel");
+        peakField.setAccessible(true);
+        javax.swing.JLabel peakLbl = (javax.swing.JLabel) peakField.get(chart);
+        assertTrue(peakLbl.getText().contains("17"), "Peak label should reflect live 17 queries, got: " + peakLbl.getText());
+    }
+
+    @Test
+    public void testDashboardTelemetryChartsUpdateFromLiveStats() {
+        com.dbtool.util.AppUsageTracker.UsageStatsData stats = new com.dbtool.util.AppUsageTracker.UsageStatsData();
+        stats.selectQueries = 12;
+        stats.dmlQueries = 5;
+        stats.ddlQueries = 2;
+        stats.explainQueries = 1;
+        stats.failedQueries = 1;
+        stats.recentLatenciesMs.addAll(java.util.List.of(4L, 22L, 110L, 350L, 780L));
+        stats.queriedTableCounts.put("users", 10L);
+        stats.queriedTableCounts.put("orders", 6L);
+        String today = java.time.LocalDate.now().format(java.time.format.DateTimeFormatter.ISO_LOCAL_DATE);
+        stats.dailyQueryCounts.put(today, 20L);
+
+        com.dbtool.ui.components.DashboardTelemetryCharts.QueryMixDonutChart mix =
+                new com.dbtool.ui.components.DashboardTelemetryCharts.QueryMixDonutChart();
+        mix.updateFromStats(stats);
+
+        com.dbtool.ui.components.DashboardTelemetryCharts.LatencyHistogramChart hist =
+                new com.dbtool.ui.components.DashboardTelemetryCharts.LatencyHistogramChart();
+        hist.updateFromStats(stats);
+
+        com.dbtool.ui.components.DashboardTelemetryCharts.HotTablesBarChart hot =
+                new com.dbtool.ui.components.DashboardTelemetryCharts.HotTablesBarChart();
+        hot.updateFromStats(stats);
+
+        com.dbtool.ui.components.DashboardTelemetryCharts.ActivityHeatmapChart heat =
+                new com.dbtool.ui.components.DashboardTelemetryCharts.ActivityHeatmapChart();
+        heat.updateFromStats(stats);
+
+        com.dbtool.ui.components.DashboardTelemetryCharts.EngineHealthGaugeChart gauge =
+                new com.dbtool.ui.components.DashboardTelemetryCharts.EngineHealthGaugeChart();
+        gauge.updateEngineStats("PostgreSQL", 99.4, 3, 7);
+
+        assertNotNull(mix.getPreferredSize());
+        assertNotNull(hist.getPreferredSize());
+        assertNotNull(hot.getPreferredSize());
+        assertNotNull(heat.getPreferredSize());
+        assertNotNull(gauge.getPreferredSize());
+    }
 }
