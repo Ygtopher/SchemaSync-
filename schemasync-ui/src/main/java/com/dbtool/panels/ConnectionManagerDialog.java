@@ -842,14 +842,30 @@ public class ConnectionManagerDialog extends JDialog {
         }
 
         List<String> sortedHosts = new ArrayList<>(groupedByHost.keySet());
-        sortedHosts.sort(ConnectionManagerDialog::compareHostsNaturally);
+        sortedHosts.sort((h1, h2) -> {
+            int rank1 = getStatusSortRank(computeGroupStatus(groupedByHost.get(h1)));
+            int rank2 = getStatusSortRank(computeGroupStatus(groupedByHost.get(h2)));
+            if (rank1 != rank2) {
+                return Integer.compare(rank1, rank2);
+            }
+            return compareHostsNaturally(h1, h2);
+        });
 
         if (profileTreeRoot != null) {
             profileTreeRoot.removeAllChildren();
         }
         for (String host : sortedHosts) {
             List<String> members = groupedByHost.get(host);
-            members.sort(String.CASE_INSENSITIVE_ORDER);
+            members.sort((m1, m2) -> {
+                ConnectionStatus s1 = statusMap.containsKey(m1) ? statusMap.get(m1).status : ConnectionStatus.UNKNOWN;
+                ConnectionStatus s2 = statusMap.containsKey(m2) ? statusMap.get(m2).status : ConnectionStatus.UNKNOWN;
+                int r1 = getStatusSortRank(s1);
+                int r2 = getStatusSortRank(s2);
+                if (r1 != r2) {
+                    return Integer.compare(r1, r2);
+                }
+                return m1.compareToIgnoreCase(m2);
+            });
             for (String m : members) {
                 profileListModel.addElement(m);
             }
@@ -1163,17 +1179,23 @@ public class ConnectionManagerDialog extends JDialog {
         updateStatusBadge(profileList.getSelectedValue());
 
         ExecutorService exec = getOrCreateExecutor();
+        java.util.concurrent.atomic.AtomicInteger remaining = new java.util.concurrent.atomic.AtomicInteger(toCheck.size());
         for (String name : toCheck) {
             exec.submit(() -> {
                 if (Thread.currentThread().isInterrupted()) return;
                 StatusInfo info = testProfileConnectivity(name);
                 if (Thread.interrupted()) return;
                 statusMap.put(name, info);
+                boolean finishedAll = remaining.decrementAndGet() == 0;
                 try {
                     SwingUtilities.invokeLater(() -> {
-                        profileList.repaint();
-                        if (profileTree != null) profileTree.repaint();
-                        updateCountLabel();
+                        if (info.status == ConnectionStatus.ONLINE || finishedAll) {
+                            filterProfiles();
+                        } else {
+                            profileList.repaint();
+                            if (profileTree != null) profileTree.repaint();
+                            updateCountLabel();
+                        }
                         String curr = profileList.getSelectedValue();
                         if (name.equals(curr)) {
                             updateStatusBadge(curr);
@@ -1199,9 +1221,7 @@ public class ConnectionManagerDialog extends JDialog {
             statusMap.put(profileName, info);
             try {
                 SwingUtilities.invokeLater(() -> {
-                    profileList.repaint();
-                    if (profileTree != null) profileTree.repaint();
-                    updateCountLabel();
+                    filterProfiles();
                     String curr = profileList.getSelectedValue();
                     if (profileName.equals(curr)) {
                         updateStatusBadge(curr);
@@ -1432,6 +1452,17 @@ public class ConnectionManagerDialog extends JDialog {
         @Override
         public String toString() {
             return host + " (" + profileNames.size() + ")";
+        }
+    }
+
+    private static int getStatusSortRank(ConnectionStatus status) {
+        if (status == null) return 2;
+        switch (status) {
+            case ONLINE: return 0;   // Green first
+            case CHECKING: return 1; // Amber testing next
+            case UNKNOWN: return 2;  // Unverified gray next
+            case OFFLINE: return 3;  // Red last
+            default: return 2;
         }
     }
 

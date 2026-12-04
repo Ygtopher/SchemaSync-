@@ -130,6 +130,30 @@ public class ConnectionManagerSearchTest {
             assertTrue(found101WithTwo, "Expected IP group for 192.168.254.101");
             assertTrue(found102WithOne, "Expected IP group for 192.168.254.102");
             assertTrue(found103WithOne, "Expected IP group for 10.254.254.103");
+
+            // Verify Green (ONLINE) IP groups and child profiles sort before Red (OFFLINE) ones
+            dialog.getStatusMap().put(p1, new ConnectionManagerDialog.StatusInfo(ConnectionManagerDialog.ConnectionStatus.OFFLINE, "Down", 0));
+            dialog.getStatusMap().put(p4, new ConnectionManagerDialog.StatusInfo(ConnectionManagerDialog.ConnectionStatus.ONLINE, "Up", 5));
+            dialog.getStatusMap().put(p2, new ConnectionManagerDialog.StatusInfo(ConnectionManagerDialog.ConnectionStatus.ONLINE, "Up", 8));
+            dialog.getStatusMap().put(p3, new ConnectionManagerDialog.StatusInfo(ConnectionManagerDialog.ConnectionStatus.OFFLINE, "Down", 0));
+            dialog.filterProfiles();
+
+            // 192.168.254.101 (has ONLINE p4) and 192.168.254.102 (ONLINE p2) must appear BEFORE 10.254.254.103 (OFFLINE p3)
+            int idx101 = -1, idx102 = -1, idx103 = -1;
+            javax.swing.tree.DefaultMutableTreeNode node101 = null;
+            for (int i = 0; i < root.getChildCount(); i++) {
+                javax.swing.tree.DefaultMutableTreeNode groupNode =
+                        (javax.swing.tree.DefaultMutableTreeNode) root.getChildAt(i);
+                String label = groupNode.getUserObject().toString();
+                if (label.startsWith("192.168.254.101 ")) { idx101 = i; node101 = groupNode; }
+                else if (label.startsWith("192.168.254.102 ")) idx102 = i;
+                else if (label.startsWith("10.254.254.103 ")) idx103 = i;
+            }
+            assertTrue(idx101 >= 0 && idx102 >= 0 && idx103 >= 0);
+            assertTrue(idx101 < idx103 && idx102 < idx103, "Green (ONLINE) IP groups must sort before Red (OFFLINE) IP groups");
+            assertEquals(p4, ((javax.swing.tree.DefaultMutableTreeNode) node101.getChildAt(0)).getUserObject(),
+                    "Green (ONLINE) child profile must sort before Red (OFFLINE) child profile inside the same IP group");
+            assertEquals(p1, ((javax.swing.tree.DefaultMutableTreeNode) node101.getChildAt(1)).getUserObject());
         } catch (Exception ex) {
             fail("Failed to verify IP grouping: " + ex.getMessage(), ex);
         } finally {

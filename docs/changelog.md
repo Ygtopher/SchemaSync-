@@ -1,10 +1,25 @@
 # SchemaSync Changelog & Version History
 
-**Current Version:** 2.4.27  
+**Current Version:** 2.4.28  
 **Author:** NSENGIYUMVA Christophe  
 *Copyright © 2026 NSENGIYUMVA Christophe. All rights reserved.*
 
 ---
+
+## [v2.4.28] - 2026-12-04
+### Green-First Connection Sorting in Connection Profile Manager
+
+#### 🟢 Online-First Sorting (`ConnectionManagerDialog`)
+- **Green (`ONLINE`) IP groups first:** IP/Host groups with at least one `ONLINE` database automatically sort to the top of the Connection Profile Manager tree (ordered naturally by IPv4 within each tier), followed by checking/unverified groups, with all-`OFFLINE` (red) IP groups at the bottom.
+- **Green (`ONLINE`) child profiles first:** Inside each expanded IP group, `ONLINE` (green) databases sort before `OFFLINE` (red) ones.
+- **Live re-sort during Ping:** As `⚡ Ping All`, per-host ping, or single-profile checks finish, `ONLINE` entries immediately float to the top without losing your expanded groups or selection.
+
+#### 🧪 Tests
+- Extended `ConnectionManagerSearchTest` to verify that `ONLINE` (green) IP groups and child profiles sort ahead of `OFFLINE` (red) ones.
+
+---
+
+
 
 ## [v2.4.27] - 2026-12-04
 ### Connection Profile Manager Classified by IP Address (Collapsed by Default)
