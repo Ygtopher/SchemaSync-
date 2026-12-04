@@ -32,7 +32,7 @@ import com.dbtool.session.SessionManager;
 import com.dbtool.ui.components.SessionTabBar;
 
 public class Main extends JFrame {
-    public static final String APP_VERSION = "2.4.28";
+    public static final String APP_VERSION = "2.4.29";
     private JTabbedPane tabbedPane;
     private com.dbtool.panels.MultiTabContainer<BrowseTab> browseTabContainer;
     private com.dbtool.panels.MultiTabContainer<VisualJoinTab> joinTabContainer;
@@ -1172,6 +1172,12 @@ public class Main extends JFrame {
         dualDbComparePanel = new com.dbtool.panels.DualDatabaseComparePanel(dbManager);
         scriptBuilderPanel = new ScriptBuilderPanel(dbManager);
         dataOpsPanel = new DataOpsPanel(dbManager);
+        dataOpsPanel.setOnOpenInSqlEditor(sql -> {
+            if (sqlEditorPanel != null && tabbedPane != null) {
+                sqlEditorPanel.setEditorText(sql);
+                tabbedPane.setSelectedComponent(sqlEditorPanel);
+            }
+        });
 
         // Schema panel: double-click loads table in browse (auto-creates tab if all tabs were closed)
         schemaPanel.setOnTableSelected(tableName -> {
