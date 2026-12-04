@@ -1,10 +1,26 @@
 # SchemaSync Changelog & Version History
 
-**Current Version:** 2.4.26  
+**Current Version:** 2.4.27  
 **Author:** NSENGIYUMVA Christophe  
 *Copyright © 2026 NSENGIYUMVA Christophe. All rights reserved.*
 
 ---
+
+## [v2.4.27] - 2026-12-04
+### Connection Profile Manager Classified by IP Address (Collapsed by Default)
+
+#### 🌐 IP-Grouped Connection Profile Manager (`ConnectionManagerDialog`)
+- **Classified by IP Address / Host:** Saved profiles in the Connection Profile Manager are now grouped into collapsible host/IP folders (e.g., `localhost (3)`, `192.168.0.33 (6)`, `192.168.0.88 (3)`) with aggregate status indicators (green if any is online, amber while pinging, red if all are offline).
+- **Collapsed by Default:** All IP groups start minimized/collapsed for a clean overview, automatically expand matching groups while searching, and return to collapsed when the search is cleared.
+- **Natural IPv4 Sorting:** IPv4 addresses sort numerically by octet (`10.20.10.208` → `192.168.0.33` → `192.168.0.108`) rather than lexicographically.
+- **Per-Host Context Menu & Clean Footer:** Right-click any IP group to **⚡ Ping All on `<IP>`**, **📂 Expand All**, or **📁 Collapse All**. Moved the profile/status count summary onto its own row below `+`, `-`, `⚡ Ping All`, and `🛡️ Vault` so labels never overlap.
+
+#### 🧪 Tests
+- Extended `ConnectionManagerSearchTest` to verify IP-address grouping, default collapsed state, search auto-expansion/collapse restoration, and natural IPv4 octet sorting.
+
+---
+
+
 
 ## [v2.4.26] - 2026-12-03
 ### Minimized Sidebar & Global Query Log by Default + Native Explorer Backdrop Picker

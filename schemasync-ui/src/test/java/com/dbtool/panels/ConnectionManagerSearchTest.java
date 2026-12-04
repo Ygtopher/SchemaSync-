@@ -84,6 +84,63 @@ public class ConnectionManagerSearchTest {
         assertTrue(model.contains(p2));
         assertTrue(model.contains(p3));
 
+        // Verify profiles are classified by IP address in the JTree and collapsed by default
+        JTree initialTree = dialog.getProfileTree();
+        javax.swing.tree.DefaultMutableTreeNode initialRoot =
+                (javax.swing.tree.DefaultMutableTreeNode) initialTree.getModel().getRoot();
+        for (int i = 0; i < initialRoot.getChildCount(); i++) {
+            javax.swing.tree.DefaultMutableTreeNode g =
+                    (javax.swing.tree.DefaultMutableTreeNode) initialRoot.getChildAt(i);
+            assertTrue(initialTree.isCollapsed(new javax.swing.tree.TreePath(g.getPath())),
+                    "IP group must start collapsed/minimized by default: " + g.getUserObject());
+        }
+
+        String p4 = "tstuser1@192.168.254.101:5432/uniquedb_second";
+        dbManager.saveConnectionProfile(p4, "192.168.254.101", "5432", "tstuser1", "pass4", "uniquedb_second");
+        try {
+            dialog.setSearchQuery("192.168.254");
+            JTree tree = dialog.getProfileTree();
+            assertNotNull(tree);
+            // Reload profiles to pick up p4
+            java.lang.reflect.Method loadMethod = ConnectionManagerDialog.class.getDeclaredMethod("loadProfiles");
+            loadMethod.setAccessible(true);
+            loadMethod.invoke(dialog);
+            dialog.setSearchQuery("");
+
+            javax.swing.tree.DefaultMutableTreeNode root =
+                    (javax.swing.tree.DefaultMutableTreeNode) tree.getModel().getRoot();
+            boolean found101WithTwo = false;
+            boolean found102WithOne = false;
+            boolean found103WithOne = false;
+            for (int i = 0; i < root.getChildCount(); i++) {
+                javax.swing.tree.DefaultMutableTreeNode groupNode =
+                        (javax.swing.tree.DefaultMutableTreeNode) root.getChildAt(i);
+                String label = groupNode.getUserObject().toString();
+                if (label.startsWith("192.168.254.101 ")) {
+                    assertEquals(2, groupNode.getChildCount(), "192.168.254.101 group must contain both p1 and p4");
+                    found101WithTwo = true;
+                } else if (label.startsWith("192.168.254.102 ")) {
+                    assertEquals(1, groupNode.getChildCount(), "192.168.254.102 group must contain p2");
+                    found102WithOne = true;
+                } else if (label.startsWith("10.254.254.103 ")) {
+                    assertEquals(1, groupNode.getChildCount(), "10.254.254.103 group must contain p3");
+                    found103WithOne = true;
+                }
+            }
+            assertTrue(found101WithTwo, "Expected IP group for 192.168.254.101");
+            assertTrue(found102WithOne, "Expected IP group for 192.168.254.102");
+            assertTrue(found103WithOne, "Expected IP group for 10.254.254.103");
+        } catch (Exception ex) {
+            fail("Failed to verify IP grouping: " + ex.getMessage(), ex);
+        } finally {
+            dbManager.deleteConnectionProfile(p4);
+        }
+
+        // Verify natural IPv4 sorting (.9 before .108 before .190)
+        assertTrue(ConnectionManagerDialog.compareHostsNaturally("192.168.0.9", "192.168.0.108") < 0);
+        assertTrue(ConnectionManagerDialog.compareHostsNaturally("192.168.0.108", "192.168.0.190") < 0);
+        assertTrue(ConnectionManagerDialog.compareHostsNaturally("10.254.254.103", "192.168.0.9") < 0);
+
         dialog.dispose();
     }
 }

@@ -4,8 +4,11 @@ import com.dbtool.DatabaseManager;
 import javax.swing.*;
 import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
-import javax.swing.event.ListSelectionEvent;
-import javax.swing.event.ListSelectionListener;
+import javax.swing.tree.DefaultMutableTreeNode;
+import javax.swing.tree.DefaultTreeCellRenderer;
+import javax.swing.tree.DefaultTreeModel;
+import javax.swing.tree.TreePath;
+import javax.swing.tree.TreeSelectionModel;
 import java.awt.*;
 import java.awt.event.KeyAdapter;
 import java.awt.event.KeyEvent;
@@ -25,9 +28,12 @@ import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.Collections;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Properties;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -103,6 +109,12 @@ public class ConnectionManagerDialog extends JDialog {
     private DatabaseManager dbManager;
     private DefaultListModel<String> profileListModel;
     private JList<String> profileList;
+    private DefaultMutableTreeNode profileTreeRoot;
+    private DefaultTreeModel profileTreeModel;
+    private JTree profileTree;
+    private final Set<String> expandedHosts = new HashSet<>();
+    private boolean syncingTreeSelection = false;
+    private boolean isAutoExpandingSearch = false;
     private JTextField searchField;
     private JLabel countLabel;
     private JLabel statusBadgeLabel;
@@ -202,14 +214,22 @@ public class ConnectionManagerDialog extends JDialog {
         leftPanel.add(searchBoxPanel, BorderLayout.NORTH);
         
         profileListModel = new DefaultListModel<>();
-        profileList = new JList<String>(profileListModel) {
+        profileList = new JList<String>(profileListModel);
+        profileList.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
+        profileList.setCellRenderer(new ProfileCellRenderer());
+
+        profileTreeRoot = new DefaultMutableTreeNode("ROOT");
+        profileTreeModel = new DefaultTreeModel(profileTreeRoot);
+        profileTree = new JTree(profileTreeModel) {
             @Override
             public String getToolTipText(MouseEvent e) {
-                int index = locationToIndex(e.getPoint());
-                if (index >= 0 && index < getModel().getSize()) {
-                    Rectangle bounds = getCellBounds(index, index);
-                    if (bounds != null && bounds.contains(e.getPoint())) {
-                        String profileName = getModel().getElementAt(index);
+                TreePath path = getPathForLocation(e.getX(), e.getY());
+                if (path != null) {
+                    Object uo = ((DefaultMutableTreeNode) path.getLastPathComponent()).getUserObject();
+                    if (uo instanceof IpGroupNode group) {
+                        return "<html><b>🖥️ Host / IP: " + escapeHtml(group.host) + "</b><br/>"
+                                + group.profileNames.size() + " saved profile(s) • Right-click to Ping All on this host</html>";
+                    } else if (uo instanceof String profileName) {
                         StatusInfo info = statusMap.get(profileName);
                         if (info != null) {
                             if (info.status == ConnectionStatus.ONLINE) {
@@ -226,13 +246,16 @@ public class ConnectionManagerDialog extends JDialog {
                 return super.getToolTipText(e);
             }
         };
-        profileList.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
-        profileList.setCellRenderer(new ProfileCellRenderer());
-        ToolTipManager.sharedInstance().registerComponent(profileList);
+        profileTree.setRootVisible(false);
+        profileTree.setShowsRootHandles(true);
+        profileTree.setRowHeight(22);
+        profileTree.getSelectionModel().setSelectionMode(TreeSelectionModel.SINGLE_TREE_SELECTION);
+        profileTree.setCellRenderer(new ProfileTreeCellRenderer());
+        ToolTipManager.sharedInstance().registerComponent(profileTree);
+
+        leftPanel.add(new JScrollPane(profileTree), BorderLayout.CENTER);
         
-        leftPanel.add(new JScrollPane(profileList), BorderLayout.CENTER);
-        
-        JPanel listButtonsPanel = new JPanel(new BorderLayout(5, 5));
+        JPanel listButtonsPanel = new JPanel(new BorderLayout(0, 2));
         JPanel leftButtons = new JPanel(new FlowLayout(FlowLayout.LEFT, 3, 2));
         JButton addBtn = new JButton("+");
         addBtn.setToolTipText("Add New Profile");
@@ -254,14 +277,14 @@ public class ConnectionManagerDialog extends JDialog {
         leftButtons.add(delBtn);
         leftButtons.add(pingAllBtn);
         leftButtons.add(vaultBtn);
-        listButtonsPanel.add(leftButtons, BorderLayout.WEST);
-        
+        listButtonsPanel.add(leftButtons, BorderLayout.NORTH);
+
         countLabel = new JLabel("0 profiles");
         countLabel.setFont(countLabel.getFont().deriveFont(11f));
         countLabel.setForeground(Color.GRAY);
-        JPanel rightCountPanel = new JPanel(new FlowLayout(FlowLayout.RIGHT, 4, 4));
+        JPanel rightCountPanel = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 0));
         rightCountPanel.add(countLabel);
-        listButtonsPanel.add(rightCountPanel, BorderLayout.EAST);
+        listButtonsPanel.add(rightCountPanel, BorderLayout.SOUTH);
         
         leftPanel.add(listButtonsPanel, BorderLayout.SOUTH);
         
@@ -428,7 +451,41 @@ public class ConnectionManagerDialog extends JDialog {
         profilePopupMenu.add(connectItem);
         profilePopupMenu.add(deleteItem);
 
-        profileList.addMouseListener(new MouseAdapter() {
+        // --- Context Menu for IP Group Headers ---
+        JPopupMenu groupPopupMenu = new JPopupMenu();
+        JMenuItem pingGroupItem = new JMenuItem("⚡ Ping All on This Host");
+        JMenuItem expandAllItem = new JMenuItem("📂 Expand All IP Groups");
+        JMenuItem collapseAllItem = new JMenuItem("📁 Collapse All IP Groups");
+
+        pingGroupItem.addActionListener(e -> {
+            IpGroupNode group = getSelectedIpGroup();
+            if (group != null) {
+                pingProfiles(group.profileNames);
+            }
+        });
+        expandAllItem.addActionListener(e -> {
+            for (int i = 0; i < profileTreeRoot.getChildCount(); i++) {
+                DefaultMutableTreeNode node = (DefaultMutableTreeNode) profileTreeRoot.getChildAt(i);
+                if (node.getUserObject() instanceof IpGroupNode g) {
+                    expandedHosts.add(g.host);
+                }
+                profileTree.expandPath(new TreePath(node.getPath()));
+            }
+        });
+        collapseAllItem.addActionListener(e -> {
+            expandedHosts.clear();
+            for (int i = 0; i < profileTreeRoot.getChildCount(); i++) {
+                DefaultMutableTreeNode node = (DefaultMutableTreeNode) profileTreeRoot.getChildAt(i);
+                profileTree.collapsePath(new TreePath(node.getPath()));
+            }
+        });
+
+        groupPopupMenu.add(pingGroupItem);
+        groupPopupMenu.addSeparator();
+        groupPopupMenu.add(expandAllItem);
+        groupPopupMenu.add(collapseAllItem);
+
+        profileTree.addMouseListener(new MouseAdapter() {
             @Override
             public void mousePressed(MouseEvent e) {
                 handlePopup(e);
@@ -439,19 +496,57 @@ public class ConnectionManagerDialog extends JDialog {
             }
             private void handlePopup(MouseEvent e) {
                 if (e.isPopupTrigger()) {
-                    int idx = profileList.locationToIndex(e.getPoint());
-                    if (idx >= 0) {
-                        profileList.setSelectedIndex(idx);
-                        profilePopupMenu.show(profileList, e.getX(), e.getY());
+                    TreePath path = profileTree.getPathForLocation(e.getX(), e.getY());
+                    if (path != null) {
+                        profileTree.setSelectionPath(path);
+                        Object uo = ((DefaultMutableTreeNode) path.getLastPathComponent()).getUserObject();
+                        if (uo instanceof IpGroupNode g) {
+                            pingGroupItem.setText("⚡ Ping All on " + g.host + " (" + g.profileNames.size() + ")");
+                            groupPopupMenu.show(profileTree, e.getX(), e.getY());
+                        } else if (uo instanceof String) {
+                            profilePopupMenu.show(profileTree, e.getX(), e.getY());
+                        }
                     }
                 }
             }
             @Override
             public void mouseClicked(MouseEvent e) {
                 if (e.getClickCount() == 2 && SwingUtilities.isLeftMouseButton(e)) {
-                    if (profileList.getSelectedValue() != null) {
-                        connectBtn.doClick();
+                    TreePath path = profileTree.getPathForLocation(e.getX(), e.getY());
+                    if (path != null) {
+                        Object uo = ((DefaultMutableTreeNode) path.getLastPathComponent()).getUserObject();
+                        if (uo instanceof String) {
+                            connectBtn.doClick();
+                        }
                     }
+                }
+            }
+        });
+
+        profileTree.addTreeExpansionListener(new javax.swing.event.TreeExpansionListener() {
+            @Override
+            public void treeExpanded(javax.swing.event.TreeExpansionEvent event) {
+                if (isAutoExpandingSearch) return;
+                Object uo = ((DefaultMutableTreeNode) event.getPath().getLastPathComponent()).getUserObject();
+                if (uo instanceof IpGroupNode g) expandedHosts.add(g.host);
+            }
+            @Override
+            public void treeCollapsed(javax.swing.event.TreeExpansionEvent event) {
+                if (isAutoExpandingSearch) return;
+                Object uo = ((DefaultMutableTreeNode) event.getPath().getLastPathComponent()).getUserObject();
+                if (uo instanceof IpGroupNode g) expandedHosts.remove(g.host);
+            }
+        });
+
+        profileTree.addTreeSelectionListener(e -> {
+            if (syncingTreeSelection) return;
+            String selectedProfile = getSelectedTreeProfile();
+            if (selectedProfile != null) {
+                syncingTreeSelection = true;
+                try {
+                    profileList.setSelectedValue(selectedProfile, true);
+                } finally {
+                    syncingTreeSelection = false;
                 }
             }
         });
@@ -468,28 +563,28 @@ public class ConnectionManagerDialog extends JDialog {
             public void keyPressed(KeyEvent e) {
                 if (e.getKeyCode() == KeyEvent.VK_DOWN) {
                     if (profileListModel.getSize() > 0) {
-                        profileList.requestFocusInWindow();
-                        if (profileList.getSelectedIndex() < 0) {
-                            profileList.setSelectedIndex(0);
+                        profileTree.requestFocusInWindow();
+                        if (getSelectedTreeProfile() == null) {
+                            selectProfileInTree(profileListModel.getElementAt(0), true);
                         }
                     }
                 } else if (e.getKeyCode() == KeyEvent.VK_ESCAPE) {
                     searchField.setText("");
                 } else if (e.getKeyCode() == KeyEvent.VK_ENTER) {
                     if (profileList.getSelectedValue() != null) {
-                        profileList.requestFocusInWindow();
+                        profileTree.requestFocusInWindow();
                     }
                 }
             }
         });
 
-        profileList.addKeyListener(new KeyAdapter() {
+        profileTree.addKeyListener(new KeyAdapter() {
             @Override
             public void keyPressed(KeyEvent e) {
                 if (e.getKeyCode() == KeyEvent.VK_ESCAPE) {
                     searchField.requestFocusInWindow();
                 } else if (e.getKeyCode() == KeyEvent.VK_ENTER) {
-                    if (profileList.getSelectedValue() != null) {
+                    if (getSelectedTreeProfile() != null) {
                         connectBtn.doClick();
                     }
                 }
@@ -504,6 +599,7 @@ public class ConnectionManagerDialog extends JDialog {
         
         addBtn.addActionListener(e -> {
             profileList.clearSelection();
+            if (profileTree != null) profileTree.clearSelection();
             hostField.setText("localhost");
             portField.setText("5432");
             setEnteredDbName("");
@@ -696,15 +792,18 @@ public class ConnectionManagerDialog extends JDialog {
     public void filterProfiles() {
         String query = searchField != null ? searchField.getText().trim().toLowerCase() : "";
         String previouslySelected = profileList != null ? profileList.getSelectedValue() : null;
-        
+
         profileListModel.clear();
         Properties props = dbManager.getSavedConnections();
-        
+
+        Map<String, List<String>> groupedByHost = new LinkedHashMap<>();
+        List<String> matchingProfiles = new ArrayList<>();
+
         for (String name : allProfileNames) {
+            boolean matches;
             if (query.isEmpty()) {
-                profileListModel.addElement(name);
+                matches = true;
             } else {
-                boolean matches = false;
                 StatusInfo info = statusMap.get(name);
                 ConnectionStatus st = info != null ? info.status : ConnectionStatus.UNKNOWN;
 
@@ -730,21 +829,181 @@ public class ConnectionManagerDialog extends JDialog {
                         }
                     }
                 }
-                if (matches) {
-                    profileListModel.addElement(name);
+            }
+            if (matches) {
+                matchingProfiles.add(name);
+            }
+        }
+
+        // Classify matching profiles by Host / IP Address
+        for (String name : matchingProfiles) {
+            String host = extractHostFromProfile(props.getProperty(name), name);
+            groupedByHost.computeIfAbsent(host, k -> new ArrayList<>()).add(name);
+        }
+
+        List<String> sortedHosts = new ArrayList<>(groupedByHost.keySet());
+        sortedHosts.sort(ConnectionManagerDialog::compareHostsNaturally);
+
+        if (profileTreeRoot != null) {
+            profileTreeRoot.removeAllChildren();
+        }
+        for (String host : sortedHosts) {
+            List<String> members = groupedByHost.get(host);
+            members.sort(String.CASE_INSENSITIVE_ORDER);
+            for (String m : members) {
+                profileListModel.addElement(m);
+            }
+            if (profileTreeRoot != null) {
+                DefaultMutableTreeNode groupNode = new DefaultMutableTreeNode(new IpGroupNode(host, members));
+                for (String m : members) {
+                    groupNode.add(new DefaultMutableTreeNode(m));
+                }
+                profileTreeRoot.add(groupNode);
+            }
+        }
+        if (profileTreeModel != null) {
+            profileTreeModel.reload();
+        }
+        if (profileTree != null) {
+            isAutoExpandingSearch = true;
+            try {
+                for (int i = 0; i < profileTreeRoot.getChildCount(); i++) {
+                    DefaultMutableTreeNode groupNode = (DefaultMutableTreeNode) profileTreeRoot.getChildAt(i);
+                    IpGroupNode g = (IpGroupNode) groupNode.getUserObject();
+                    TreePath path = new TreePath(groupNode.getPath());
+                    if (!query.isEmpty() || expandedHosts.contains(g.host)) {
+                        profileTree.expandPath(path);
+                    } else {
+                        profileTree.collapsePath(path);
+                    }
+                }
+            } finally {
+                isAutoExpandingSearch = false;
+            }
+        }
+
+        updateCountLabel();
+
+        if (previouslySelected != null && profileListModel.contains(previouslySelected)) {
+            profileList.setSelectedValue(previouslySelected, true);
+            selectProfileInTree(previouslySelected, !query.isEmpty());
+        } else if (profileListModel.getSize() > 0) {
+            profileList.setSelectedIndex(0);
+            if (!query.isEmpty()) {
+                selectProfileInTree(profileListModel.getElementAt(0), true);
+            } else if (profileTree != null) {
+                profileTree.clearSelection();
+            }
+        } else {
+            profileList.clearSelection();
+            if (profileTree != null) profileTree.clearSelection();
+            updateStatusBadge(null);
+        }
+    }
+
+    private static String extractHostFromProfile(String rawVal, String profileName) {
+        if (rawVal != null) {
+            String[] parts = rawVal.split(";");
+            if (parts.length >= 1) {
+                String h = parts[0].trim();
+                if (!h.isEmpty()) {
+                    if (h.endsWith(".sqlite") || h.endsWith(".db") || h.endsWith(".sqlite3") || h.contains("/") || h.contains("\\")) {
+                        return "Local / SQLite";
+                    }
+                    return h;
                 }
             }
         }
-        
-        updateCountLabel();
-        
-        if (previouslySelected != null && profileListModel.contains(previouslySelected)) {
-            profileList.setSelectedValue(previouslySelected, true);
-        } else if (profileListModel.getSize() > 0) {
-            profileList.setSelectedIndex(0);
-        } else {
-            profileList.clearSelection();
-            updateStatusBadge(null);
+        if (profileName != null && profileName.contains("@")) {
+            String afterAt = profileName.substring(profileName.indexOf('@') + 1);
+            int colon = afterAt.indexOf(':');
+            if (colon > 0) return afterAt.substring(0, colon);
+            int slash = afterAt.indexOf('/');
+            if (slash > 0) return afterAt.substring(0, slash);
+        }
+        return "Local / Other";
+    }
+
+    /**
+     * Sorts IPv4 addresses numerically by octet (e.g. 192.168.0.9 before 192.168.0.108),
+     * and non-IP hostnames alphabetically.
+     */
+    static int compareHostsNaturally(String a, String b) {
+        long[] octA = parseIpv4Octets(a);
+        long[] octB = parseIpv4Octets(b);
+        if (octA != null && octB != null) {
+            for (int i = 0; i < 4; i++) {
+                int cmp = Long.compare(octA[i], octB[i]);
+                if (cmp != 0) return cmp;
+            }
+            return 0;
+        }
+        if (octA != null) return 1; // Named hosts first, then IPv4 addresses
+        if (octB != null) return -1;
+        return a.compareToIgnoreCase(b);
+    }
+
+    private static long[] parseIpv4Octets(String host) {
+        if (host == null) return null;
+        String[] parts = host.trim().split("\\.");
+        if (parts.length != 4) return null;
+        long[] octets = new long[4];
+        try {
+            for (int i = 0; i < 4; i++) {
+                int v = Integer.parseInt(parts[i]);
+                if (v < 0 || v > 255) return null;
+                octets[i] = v;
+            }
+            return octets;
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
+
+    private String getSelectedTreeProfile() {
+        if (profileTree == null) return null;
+        TreePath path = profileTree.getSelectionPath();
+        if (path != null) {
+            Object uo = ((DefaultMutableTreeNode) path.getLastPathComponent()).getUserObject();
+            if (uo instanceof String s) return s;
+        }
+        return null;
+    }
+
+    private IpGroupNode getSelectedIpGroup() {
+        if (profileTree == null) return null;
+        TreePath path = profileTree.getSelectionPath();
+        if (path != null) {
+            Object uo = ((DefaultMutableTreeNode) path.getLastPathComponent()).getUserObject();
+            if (uo instanceof IpGroupNode g) return g;
+        }
+        return null;
+    }
+
+    private void selectProfileInTree(String profileName, boolean expandGroupIfCollapsed) {
+        if (profileTree == null || profileName == null) return;
+        for (int i = 0; i < profileTreeRoot.getChildCount(); i++) {
+            DefaultMutableTreeNode groupNode = (DefaultMutableTreeNode) profileTreeRoot.getChildAt(i);
+            IpGroupNode g = (IpGroupNode) groupNode.getUserObject();
+            if (!expandGroupIfCollapsed && !expandedHosts.contains(g.host)) {
+                continue;
+            }
+            for (int j = 0; j < groupNode.getChildCount(); j++) {
+                DefaultMutableTreeNode child = (DefaultMutableTreeNode) groupNode.getChildAt(j);
+                if (profileName.equals(child.getUserObject())) {
+                    syncingTreeSelection = true;
+                    isAutoExpandingSearch = true;
+                    try {
+                        TreePath p = new TreePath(child.getPath());
+                        profileTree.setSelectionPath(p);
+                        profileTree.scrollPathToVisible(p);
+                    } finally {
+                        isAutoExpandingSearch = false;
+                        syncingTreeSelection = false;
+                    }
+                    return;
+                }
+            }
         }
     }
 
@@ -888,13 +1147,18 @@ public class ConnectionManagerDialog extends JDialog {
     }
 
     public synchronized void pingAllProfiles() {
-        List<String> toCheck = new ArrayList<>(allProfileNames);
+        pingProfiles(allProfileNames);
+    }
+
+    public synchronized void pingProfiles(List<String> profileNames) {
+        List<String> toCheck = new ArrayList<>(profileNames);
         if (toCheck.isEmpty()) return;
 
         for (String name : toCheck) {
             statusMap.put(name, new StatusInfo(ConnectionStatus.CHECKING, "Testing...", 0));
         }
         profileList.repaint();
+        if (profileTree != null) profileTree.repaint();
         updateCountLabel();
         updateStatusBadge(profileList.getSelectedValue());
 
@@ -908,6 +1172,7 @@ public class ConnectionManagerDialog extends JDialog {
                 try {
                     SwingUtilities.invokeLater(() -> {
                         profileList.repaint();
+                        if (profileTree != null) profileTree.repaint();
                         updateCountLabel();
                         String curr = profileList.getSelectedValue();
                         if (name.equals(curr)) {
@@ -923,6 +1188,7 @@ public class ConnectionManagerDialog extends JDialog {
         if (profileName == null || profileName.isEmpty()) return;
         statusMap.put(profileName, new StatusInfo(ConnectionStatus.CHECKING, "Testing...", 0));
         profileList.repaint();
+        if (profileTree != null) profileTree.repaint();
         updateCountLabel();
         updateStatusBadge(profileName);
 
@@ -934,6 +1200,7 @@ public class ConnectionManagerDialog extends JDialog {
             try {
                 SwingUtilities.invokeLater(() -> {
                     profileList.repaint();
+                    if (profileTree != null) profileTree.repaint();
                     updateCountLabel();
                     String curr = profileList.getSelectedValue();
                     if (profileName.equals(curr)) {
@@ -1153,6 +1420,93 @@ public class ConnectionManagerDialog extends JDialog {
         return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;");
     }
 
+    private static class IpGroupNode {
+        final String host;
+        final List<String> profileNames;
+
+        IpGroupNode(String host, List<String> profileNames) {
+            this.host = host;
+            this.profileNames = profileNames;
+        }
+
+        @Override
+        public String toString() {
+            return host + " (" + profileNames.size() + ")";
+        }
+    }
+
+    private ConnectionStatus computeGroupStatus(List<String> names) {
+        boolean anyChecking = false;
+        boolean anyOffline = false;
+        boolean allOffline = !names.isEmpty();
+        for (String n : names) {
+            StatusInfo info = statusMap.get(n);
+            ConnectionStatus st = info != null ? info.status : ConnectionStatus.UNKNOWN;
+            if (st == ConnectionStatus.ONLINE) {
+                return ConnectionStatus.ONLINE;
+            }
+            if (st == ConnectionStatus.CHECKING) {
+                anyChecking = true;
+            }
+            if (st == ConnectionStatus.OFFLINE) {
+                anyOffline = true;
+            } else {
+                allOffline = false;
+            }
+        }
+        if (anyChecking) return ConnectionStatus.CHECKING;
+        if (allOffline && anyOffline) return ConnectionStatus.OFFLINE;
+        return ConnectionStatus.UNKNOWN;
+    }
+
+    private String formatChildProfileLabel(String profileName, String groupHost) {
+        if (profileName == null) return "";
+        int atIdx = profileName.indexOf('@');
+        if (atIdx > 0) {
+            String user = profileName.substring(0, atIdx);
+            String rest = profileName.substring(atIdx + 1);
+            int slashIdx = rest.indexOf('/');
+            if (slashIdx >= 0 && slashIdx < rest.length() - 1) {
+                String db = rest.substring(slashIdx + 1);
+                String hostPort = rest.substring(0, slashIdx);
+                if (hostPort.startsWith(groupHost)) {
+                    String portPart = hostPort.substring(groupHost.length());
+                    return db + "  (" + user + portPart + ")";
+                }
+            }
+        }
+        return profileName;
+    }
+
+    private class ProfileTreeCellRenderer extends DefaultTreeCellRenderer {
+        @Override
+        public Component getTreeCellRendererComponent(JTree tree, Object value, boolean sel,
+                                                      boolean expanded, boolean leaf, int row, boolean hasFocus) {
+            JLabel label = (JLabel) super.getTreeCellRendererComponent(tree, value, sel, expanded, leaf, row, hasFocus);
+            if (value instanceof DefaultMutableTreeNode node) {
+                Object uo = node.getUserObject();
+                if (uo instanceof IpGroupNode group) {
+                    label.setIcon(getStatusIcon(computeGroupStatus(group.profileNames)));
+                    label.setIconTextGap(6);
+                    label.setFont(label.getFont().deriveFont(Font.BOLD));
+                    label.setText(group.host + "  (" + group.profileNames.size() + ")");
+                } else if (uo instanceof String profileName) {
+                    StatusInfo info = statusMap.get(profileName);
+                    ConnectionStatus st = info != null ? info.status : ConnectionStatus.UNKNOWN;
+                    label.setIcon(getStatusIcon(st));
+                    label.setIconTextGap(6);
+                    label.setFont(label.getFont().deriveFont(Font.PLAIN));
+                    String groupHost = "";
+                    if (node.getParent() instanceof DefaultMutableTreeNode p && p.getUserObject() instanceof IpGroupNode g) {
+                        groupHost = g.host;
+                    }
+                    label.setText(formatChildProfileLabel(profileName, groupHost));
+                }
+            }
+            return label;
+        }
+    }
+
     private class ProfileCellRenderer extends DefaultListCellRenderer {
         @Override
         public Component getListCellRendererComponent(JList<?> list, Object value, int index, boolean isSelected, boolean cellHasFocus) {
@@ -1180,6 +1534,7 @@ public class ConnectionManagerDialog extends JDialog {
     public JTextField getSearchField() { return searchField; }
     public JList<String> getProfileList() { return profileList; }
     public DefaultListModel<String> getProfileListModel() { return profileListModel; }
+    public JTree getProfileTree() { return profileTree; }
     public ConnectionStatus getProfileStatus(String profileName) {
         StatusInfo info = statusMap.get(profileName);
         return info != null ? info.status : ConnectionStatus.UNKNOWN;
