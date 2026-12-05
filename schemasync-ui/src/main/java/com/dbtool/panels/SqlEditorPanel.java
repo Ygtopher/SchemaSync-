@@ -182,10 +182,14 @@ public class SqlEditorPanel extends JPanel {
     }
 
     public SqlEditorPanel(DatabaseManager dbManager) {
-        this(dbManager, true);
+        this(dbManager, true, true);
     }
 
     public SqlEditorPanel(DatabaseManager dbManager, boolean loadSavedDraft) {
+        this(dbManager, loadSavedDraft, true);
+    }
+
+    public SqlEditorPanel(DatabaseManager dbManager, boolean loadSavedDraft, boolean openInitialTab) {
         this.dbManager = dbManager;
         com.dbtool.core.events.WorkspaceEventBus.shared().subscribe(
                 com.dbtool.core.events.ConnectionChangedEvent.class,
@@ -205,9 +209,15 @@ public class SqlEditorPanel extends JPanel {
             loadEditorDraft();
         }
 
-        // Start with all scratchpad sub-tabs closed by default
-        activeScratchpadIndex = -1;
-        editor.setText("");
+        if (openInitialTab) {
+            scratchpadTitles.add("Query 1");
+            scratchpadContents.add(editor.getText());
+            activeScratchpadIndex = 0;
+        } else {
+            // Start with all scratchpad sub-tabs closed by default
+            activeScratchpadIndex = -1;
+            editor.setText("");
+        }
         rebuildScratchpadTabBar();
 
         RTextScrollPane editorScroll = new RTextScrollPane(editor);

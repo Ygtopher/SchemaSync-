@@ -1,8 +1,25 @@
 # SchemaSync Changelog & Version History
 
-**Current Version:** 2.4.28  
+**Current Version:** 2.4.31  
 **Author:** NSENGIYUMVA Christophe  
 *Copyright © 2026 NSENGIYUMVA Christophe. All rights reserved.*
+
+---
+
+## [v2.4.31] - 2026-12-05
+### Data Operations Sub-Tabs, Startup Defaults, and SQL Editor Tab Controls
+
+#### Data Operations
+- **Multi-Tab Workspace:** Wrapped Data Operations in a multi-tab container with **New Operation** and **Close All** controls, matching Browse & Search and Visual Join Builder.
+- **Dry-Run & Safety Guardrails:** Added Preview Rows dry-run modal, Transaction Sandbox banner with Commit/Rollback, destructive operation confirmations, multi-condition WHERE builder, guided column INSERT/UPSERT, searchable pickers, categorized DML/DDL/Admin pills, and searchable query history.
+
+#### Dashboard Telemetry & Live Charts
+- **Live Workload & Execution Throughput Chart:** Wired the main spline chart and telemetry cards (`Peak / Max`, `Today / Avg`, `95th Percentile`, `Query Error Rate`) to live `AppUsageTracker` and database storage metrics across `24h`, `7d`, `30d`, and `12m`.
+- **Five Additional Live Charts:** Added Query Mix Donut, Latency Distribution Histogram, Hottest Queried Tables, 12-Week Daily Activity Heatmap, and Live Engine Cache Hit & Session Health Gauge.
+
+#### SQL Editor & Startup Sub-Tab Defaults
+- **Closed Sub-Tabs on Startup:** Data Operations, SQL Editor, and SSH Terminal now start with all sub-tabs closed by default.
+- **Result Table & Tab Closing:** Added **Close Table** and **Close All Tables** buttons for result tabs, allowed closing all SQL scratchpad tabs, and added Yes/No confirmation prompts when closing all SQL or result tabs.
 
 ---
 

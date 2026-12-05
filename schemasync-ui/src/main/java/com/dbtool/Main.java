@@ -688,7 +688,7 @@ public class Main extends JFrame {
     private final Map<String, SessionWorkspace> sessionWorkspaces = new LinkedHashMap<>();
 
     private SqlEditorPanel createConfiguredSqlEditorPanel(DatabaseManager targetDbMgr, boolean loadSavedDraft) {
-        SqlEditorPanel panel = new SqlEditorPanel(targetDbMgr, loadSavedDraft);
+        SqlEditorPanel panel = new SqlEditorPanel(targetDbMgr, loadSavedDraft, false);
         panel.setSendToVisualBuilderAction(sql -> {
             if (tabbedPane != null && joinTabContainer != null) {
                 tabbedPane.setSelectedComponent(joinTabContainer);
