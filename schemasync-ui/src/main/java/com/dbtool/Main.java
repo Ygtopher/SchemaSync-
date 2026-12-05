@@ -32,7 +32,7 @@ import com.dbtool.session.SessionManager;
 import com.dbtool.ui.components.SessionTabBar;
 
 public class Main extends JFrame {
-    public static final String APP_VERSION = "2.4.30";
+    public static final String APP_VERSION = "2.4.31";
     private JTabbedPane tabbedPane;
     private com.dbtool.panels.MultiTabContainer<BrowseTab> browseTabContainer;
     private com.dbtool.panels.MultiTabContainer<VisualJoinTab> joinTabContainer;
@@ -603,7 +603,7 @@ public class Main extends JFrame {
     private TableComparePanel tableComparePanel;
     private com.dbtool.panels.DualDatabaseComparePanel dualDbComparePanel;
     private ScriptBuilderPanel scriptBuilderPanel;
-    private DataOpsPanel dataOpsPanel;
+    private com.dbtool.panels.MultiTabContainer<DataOpsPanel> dataOpsTabContainer;
     
     // Cache for currently loaded tables
     private List<String> loadedTables = new ArrayList<>();
@@ -734,6 +734,22 @@ public class Main extends JFrame {
         }, false);
     }
 
+    private com.dbtool.panels.MultiTabContainer<DataOpsPanel> createDataOpsTabContainer() {
+        return new com.dbtool.panels.MultiTabContainer<>("Operation", () -> {
+            DataOpsPanel panel = new DataOpsPanel(this.dbManager);
+            panel.setOnOpenInSqlEditor(sql -> {
+                if (sqlEditorPanel != null && tabbedPane != null) {
+                    sqlEditorPanel.setEditorText(sql);
+                    tabbedPane.setSelectedComponent(sqlEditorPanel);
+                }
+            });
+            if (this.dbManager != null && this.dbManager.connection != null) {
+                panel.refreshTables();
+            }
+            return panel;
+        }, false);
+    }
+
     private void swapMainTabComponent(Component oldComp, Component newComp) {
         if (tabbedPane == null || oldComp == null || newComp == null || oldComp == newComp) return;
         int idx = tabbedPane.indexOfComponent(oldComp);
@@ -812,7 +828,11 @@ public class Main extends JFrame {
         if (tableComparePanel != null) tableComparePanel.setDbManager(this.dbManager);
         if (dualDbComparePanel != null) dualDbComparePanel.setPrimaryDbManager(this.dbManager);
         if (scriptBuilderPanel != null) scriptBuilderPanel.setDbManager(this.dbManager);
-        if (dataOpsPanel != null) dataOpsPanel.setDbManager(this.dbManager);
+        if (dataOpsTabContainer != null) {
+            for (DataOpsPanel tab : dataOpsTabContainer.getTabs()) {
+                tab.setDbManager(this.dbManager);
+            }
+        }
 
         // Only populate/refresh Browse & Join tables on first initialization of a session;
         // switching back to an existing session preserves its exact tables, WHERE filters, SQL queries, and loaded results!
@@ -1171,13 +1191,7 @@ public class Main extends JFrame {
         tableComparePanel = new TableComparePanel(dbManager);
         dualDbComparePanel = new com.dbtool.panels.DualDatabaseComparePanel(dbManager);
         scriptBuilderPanel = new ScriptBuilderPanel(dbManager);
-        dataOpsPanel = new DataOpsPanel(dbManager);
-        dataOpsPanel.setOnOpenInSqlEditor(sql -> {
-            if (sqlEditorPanel != null && tabbedPane != null) {
-                sqlEditorPanel.setEditorText(sql);
-                tabbedPane.setSelectedComponent(sqlEditorPanel);
-            }
-        });
+        dataOpsTabContainer = createDataOpsTabContainer();
 
         // Schema panel: double-click loads table in browse (auto-creates tab if all tabs were closed)
         schemaPanel.setOnTableSelected(tableName -> {
@@ -1660,7 +1674,7 @@ public class Main extends JFrame {
         tabbedPane.addTab("Browse & Search", com.dbtool.ui.components.UiIconFactory.getIcon(com.dbtool.ui.components.UiIconFactory.IconType.BROWSE), browseTabContainer);
         joinTabContainer = createJoinTabContainer();
         tabbedPane.addTab("Visual Join Builder", com.dbtool.ui.components.UiIconFactory.getIcon(com.dbtool.ui.components.UiIconFactory.IconType.JOIN), joinTabContainer);
-        tabbedPane.addTab("Data Operations", com.dbtool.ui.components.UiIconFactory.getIcon(com.dbtool.ui.components.UiIconFactory.IconType.DATA_OPS), dataOpsPanel);
+        tabbedPane.addTab("Data Operations", com.dbtool.ui.components.UiIconFactory.getIcon(com.dbtool.ui.components.UiIconFactory.IconType.DATA_OPS), dataOpsTabContainer);
         tabbedPane.addTab("SQL Editor", com.dbtool.ui.components.UiIconFactory.getIcon(com.dbtool.ui.components.UiIconFactory.IconType.SQL_EDITOR), sqlEditorPanel);
         tabbedPane.addTab("Activity Monitor", com.dbtool.ui.components.UiIconFactory.getIcon(com.dbtool.ui.components.UiIconFactory.IconType.ACTIVITY), new com.dbtool.panels.ActivityMonitorPanel(dbManager));
         tabbedPane.addTab("Schema Dependencies", com.dbtool.ui.components.UiIconFactory.getIcon(com.dbtool.ui.components.UiIconFactory.IconType.SCHEMA_GRAPH), new com.dbtool.panels.DependencyGraphPanel(dbManager));
@@ -2910,7 +2924,11 @@ public class Main extends JFrame {
         if (erDiagramPanel != null) erDiagramPanel.refresh(null, null);
         if (dashboardPanel != null) dashboardPanel.refresh();
         if (tableComparePanel != null) tableComparePanel.refreshTables();
-        if (dataOpsPanel != null) dataOpsPanel.refreshTables();
+        if (dataOpsTabContainer != null) {
+            for (DataOpsPanel tab : dataOpsTabContainer.getTabs()) {
+                tab.refreshTables();
+            }
+        }
 
         statusLabel.setText("Disconnected");
         statusLabel.setForeground(java.awt.Color.BLACK);

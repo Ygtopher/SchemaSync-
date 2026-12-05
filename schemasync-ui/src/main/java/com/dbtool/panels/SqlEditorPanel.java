@@ -141,6 +141,9 @@ public class SqlEditorPanel extends JPanel {
     private int activeScratchpadIndex = 0;
     private boolean suppressScratchpadSync = false;
     private final JPanel scratchpadTabBar = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 2));
+    private final JPanel editorCardPanel = new JPanel(new CardLayout());
+    private JButton closeResultTableBtn;
+    private JButton closeAllResultTabsBtn;
 
     public void setOnSchemaModified(Runnable action) {
         this.onSchemaModified = action;
@@ -202,10 +205,9 @@ public class SqlEditorPanel extends JPanel {
             loadEditorDraft();
         }
 
-        // Initialize Scratchpad 1 with loaded draft
-        scratchpadTitles.add("Query 1");
-        scratchpadContents.add(editor.getText());
-        activeScratchpadIndex = 0;
+        // Start with all scratchpad sub-tabs closed by default
+        activeScratchpadIndex = -1;
+        editor.setText("");
         rebuildScratchpadTabBar();
 
         RTextScrollPane editorScroll = new RTextScrollPane(editor);
@@ -441,10 +443,31 @@ public class SqlEditorPanel extends JPanel {
         northContainer.add(toolbarWrapper, BorderLayout.NORTH);
         northContainer.add(scratchpadTabBar, BorderLayout.SOUTH);
 
+        // Editor + empty placeholder card
+        JPanel emptyEditorState = new JPanel(new GridBagLayout());
+        JPanel emptyBox = new JPanel();
+        emptyBox.setLayout(new BoxLayout(emptyBox, BoxLayout.Y_AXIS));
+        emptyBox.setOpaque(false);
+        JLabel emptyMsg = new JLabel("No open SQL tabs.");
+        emptyMsg.setFont(com.dbtool.util.ThemeManager.getUiFont(Font.BOLD, 13));
+        emptyMsg.setForeground(com.dbtool.util.ThemeManager.getMutedTextColor());
+        emptyMsg.setAlignmentX(Component.CENTER_ALIGNMENT);
+        JButton openSqlTabBtn = new JButton("+ New SQL Tab");
+        openSqlTabBtn.setAlignmentX(Component.CENTER_ALIGNMENT);
+        openSqlTabBtn.addActionListener(e -> addNewScratchpad());
+        emptyBox.add(emptyMsg);
+        emptyBox.add(Box.createVerticalStrut(8));
+        emptyBox.add(openSqlTabBtn);
+        emptyEditorState.add(emptyBox);
+
+        editorCardPanel.add(editorScroll, "EDITOR");
+        editorCardPanel.add(emptyEditorState, "EMPTY");
+        ((CardLayout) editorCardPanel.getLayout()).show(editorCardPanel, scratchpadTitles.isEmpty() ? "EMPTY" : "EDITOR");
+
         // Editor + toolbar top section
         JPanel topSection = new JPanel(new BorderLayout());
         topSection.add(northContainer, BorderLayout.NORTH);
-        topSection.add(editorScroll, BorderLayout.CENTER);
+        topSection.add(editorCardPanel, BorderLayout.CENTER);
 
         progressBar.setIndeterminate(true);
         progressBar.setVisible(false);
@@ -458,10 +481,51 @@ public class SqlEditorPanel extends JPanel {
             cancelBtn.setEnabled(false);
         });
 
-        JPanel statusPanel = new JPanel(new com.dbtool.ui.components.WrapLayout(FlowLayout.LEFT, 4, 2));
-        statusPanel.add(statusLabel);
-        statusPanel.add(progressBar);
-        statusPanel.add(cancelBtn);
+        closeResultTableBtn = new JButton("✕ Close Table");
+        closeResultTableBtn.setMargin(new Insets(1, 7, 1, 7));
+        closeResultTableBtn.setToolTipText("Close the currently active result table tab");
+        closeResultTableBtn.setEnabled(false);
+        closeResultTableBtn.addActionListener(e -> {
+            int sel = resultTabs.getSelectedIndex();
+            if (sel >= 0) {
+                resultTabs.removeTabAt(sel);
+                updateResultTabButtons();
+            }
+        });
+
+        closeAllResultTabsBtn = new JButton("✕ Close All Tables");
+        closeAllResultTabsBtn.setMargin(new Insets(1, 7, 1, 7));
+        closeAllResultTabsBtn.setToolTipText("Close all result table tabs");
+        closeAllResultTabsBtn.setEnabled(false);
+        closeAllResultTabsBtn.addActionListener(e -> {
+            if (resultTabs.getTabCount() == 0) return;
+            int confirm = JOptionPane.showConfirmDialog(
+                    this,
+                    "Are you sure you want to close all " + resultTabs.getTabCount() + " result table tab(s)?",
+                    "Confirm Close All",
+                    JOptionPane.YES_NO_OPTION,
+                    JOptionPane.WARNING_MESSAGE
+            );
+            if (confirm == JOptionPane.YES_OPTION) {
+                resultTabs.removeAll();
+                updateResultTabButtons();
+            }
+        });
+
+        resultTabs.addChangeListener(e -> updateResultTabButtons());
+
+        JPanel statusLeft = new JPanel(new com.dbtool.ui.components.WrapLayout(FlowLayout.LEFT, 4, 2));
+        statusLeft.add(statusLabel);
+        statusLeft.add(progressBar);
+        statusLeft.add(cancelBtn);
+
+        JPanel statusRight = new JPanel(new FlowLayout(FlowLayout.RIGHT, 4, 2));
+        statusRight.add(closeResultTableBtn);
+        statusRight.add(closeAllResultTabsBtn);
+
+        JPanel statusPanel = new JPanel(new BorderLayout());
+        statusPanel.add(statusLeft, BorderLayout.CENTER);
+        statusPanel.add(statusRight, BorderLayout.EAST);
         topSection.add(statusPanel, BorderLayout.SOUTH);
 
         // Upgraded History sidebar with Search & Pin filter
@@ -732,23 +796,19 @@ public class SqlEditorPanel extends JPanel {
             JMenuItem mRename = new JMenuItem("✏️ Rename Tab...");
             mRename.addActionListener(e -> promptRenameScratchpad(idx));
             scratchMenu.add(mRename);
-            if (scratchpadTitles.size() > 1) {
-                scratchMenu.addSeparator();
-                JMenuItem mClose = new JMenuItem("Close Tab");
-                mClose.addActionListener(e -> closeScratchpad(idx));
-                scratchMenu.add(mClose);
-            }
+            scratchMenu.addSeparator();
+            JMenuItem mClose = new JMenuItem("Close Tab");
+            mClose.addActionListener(e -> closeScratchpad(idx));
+            scratchMenu.add(mClose);
             tabBtn.setComponentPopupMenu(scratchMenu);
 
             scratchpadTabBar.add(tabBtn);
 
-            if (scratchpadTitles.size() > 1) {
-                JButton closeTabBtn = new JButton("×");
-                closeTabBtn.setMargin(new Insets(1, 4, 1, 4));
-                closeTabBtn.setToolTipText("Close " + title);
-                closeTabBtn.addActionListener(e -> closeScratchpad(idx));
-                scratchpadTabBar.add(closeTabBtn);
-            }
+            JButton closeTabBtn = new JButton("×");
+            closeTabBtn.setMargin(new Insets(1, 4, 1, 4));
+            closeTabBtn.setToolTipText("Close " + title);
+            closeTabBtn.addActionListener(e -> closeScratchpad(idx));
+            scratchpadTabBar.add(closeTabBtn);
         }
 
         JButton addTabBtn = new JButton("+ New Tab");
@@ -756,6 +816,18 @@ public class SqlEditorPanel extends JPanel {
         addTabBtn.setToolTipText("Open a new SQL scratchpad tab");
         addTabBtn.addActionListener(e -> addNewScratchpad());
         scratchpadTabBar.add(addTabBtn);
+
+        if (!scratchpadTitles.isEmpty()) {
+            JButton closeAllScratchBtn = new JButton("✕ Close All");
+            closeAllScratchBtn.setMargin(new Insets(1, 8, 1, 8));
+            closeAllScratchBtn.setToolTipText("Close all open SQL tabs");
+            closeAllScratchBtn.addActionListener(e -> closeAllScratchpads());
+            scratchpadTabBar.add(closeAllScratchBtn);
+        }
+
+        if (editorCardPanel.getLayout() instanceof CardLayout) {
+            ((CardLayout) editorCardPanel.getLayout()).show(editorCardPanel, scratchpadTitles.isEmpty() ? "EMPTY" : "EDITOR");
+        }
 
         scratchpadTabBar.revalidate();
         scratchpadTabBar.repaint();
@@ -777,7 +849,9 @@ public class SqlEditorPanel extends JPanel {
     }
 
     private void addNewScratchpad() {
-        scratchpadContents.set(activeScratchpadIndex, editor.getText());
+        if (activeScratchpadIndex >= 0 && activeScratchpadIndex < scratchpadContents.size()) {
+            scratchpadContents.set(activeScratchpadIndex, editor.getText());
+        }
         int nextNum = scratchpadTitles.size() + 1;
         scratchpadTitles.add("Query " + nextNum);
         scratchpadContents.add("-- Scratchpad Query " + nextNum + "\nSELECT 1;");
@@ -822,9 +896,20 @@ public class SqlEditorPanel extends JPanel {
     }
 
     private void closeScratchpad(int index) {
-        if (scratchpadTitles.size() <= 1 || index < 0 || index >= scratchpadTitles.size()) return;
+        if (index < 0 || index >= scratchpadTitles.size()) return;
         scratchpadTitles.remove(index);
         scratchpadContents.remove(index);
+        if (scratchpadTitles.isEmpty()) {
+            activeScratchpadIndex = -1;
+            suppressScratchpadSync = true;
+            try {
+                editor.setText("");
+            } finally {
+                suppressScratchpadSync = false;
+            }
+            rebuildScratchpadTabBar();
+            return;
+        }
         if (activeScratchpadIndex >= scratchpadTitles.size()) {
             activeScratchpadIndex = scratchpadTitles.size() - 1;
         }
@@ -1778,6 +1863,7 @@ public class SqlEditorPanel extends JPanel {
         if (resultTabs.getTabCount() >= 10) resultTabs.removeTabAt(0);
         int idx = resultTabs.getTabCount();
         resultTabs.addTab(title, content);
+        updateResultTabButtons();
         // Add close button & context menu
         JPanel tabHeader = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
         tabHeader.setOpaque(false);
@@ -1877,7 +1963,38 @@ public class SqlEditorPanel extends JPanel {
         }
     }
 
+    private void closeAllScratchpads() {
+        if (scratchpadTitles.isEmpty()) return;
+        int confirm = JOptionPane.showConfirmDialog(
+                this,
+                "Are you sure you want to close all " + scratchpadTitles.size() + " open SQL tab(s)?",
+                "Confirm Close All",
+                JOptionPane.YES_NO_OPTION,
+                JOptionPane.WARNING_MESSAGE
+        );
+        if (confirm != JOptionPane.YES_OPTION) return;
+        scratchpadTitles.clear();
+        scratchpadContents.clear();
+        activeScratchpadIndex = -1;
+        suppressScratchpadSync = true;
+        try {
+            editor.setText("");
+        } finally {
+            suppressScratchpadSync = false;
+        }
+        rebuildScratchpadTabBar();
+    }
+
+    private void updateResultTabButtons() {
+        boolean hasResults = resultTabs != null && resultTabs.getTabCount() > 0;
+        if (closeResultTableBtn != null) closeResultTableBtn.setEnabled(hasResults);
+        if (closeAllResultTabsBtn != null) closeAllResultTabsBtn.setEnabled(hasResults);
+    }
+
     public void setEditorText(String text) {
+        if (scratchpadTitles.isEmpty()) {
+            addNewScratchpad();
+        }
         editor.setText(text);
         if (activeScratchpadIndex >= 0 && activeScratchpadIndex < scratchpadContents.size()) {
             scratchpadContents.set(activeScratchpadIndex, text);

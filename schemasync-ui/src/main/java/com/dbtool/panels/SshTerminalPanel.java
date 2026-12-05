@@ -65,8 +65,8 @@ public class SshTerminalPanel extends JPanel {
         // Setup empty placeholder view
         setupEmptyPanel();
 
-        // Start with 1 default terminal tab
-        addNewSession();
+        // Start with all terminal sub-tabs closed by default
+        checkEmptyState();
     }
 
     private void setupEmptyPanel() {
