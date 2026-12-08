@@ -1,8 +1,24 @@
 # SchemaSync Changelog & Version History
 
-**Current Version:** 2.4.31  
+**Current Version:** 2.4.32  
 **Author:** NSENGIYUMVA Christophe  
 *Copyright © 2026 NSENGIYUMVA Christophe. All rights reserved.*
+
+---
+
+## [v2.4.32] - 2026-12-08
+### SQL File Save/Open Tabs, Global Tab Shortcuts, and Unsaved Changes Protection
+
+#### SQL Editor File Workflow
+- **Save and Open SQL Files as Tabs:** Added **Open .sql** (`Ctrl+O`), **Save .sql** (`Ctrl+S`), and **Save As...** (`Ctrl+Shift+S`) using the native OS file dialog, with per-tab file path tracking and `*` dirty indicators.
+- **Default SQL Scripts Folder:** Automatically resolves `OneDrive/Documents/SchemaSync SQL` (or `Documents/SchemaSync SQL` if OneDrive is absent) as the default open/save location.
+- **Drag and Drop Support:** Dropping `.sql` or `.txt` files onto the SQL Editor opens them directly in new tabs, focusing an existing tab if the same file is already open.
+- **Recent SQL Files Menu:** Added **Recent .sql** dropdown in the toolbar to quickly reopen up to 15 recently opened or saved `.sql` files.
+- **Toolbar Cleanup:** Removed the redundant internal Save Query, saved-queries dropdown, and Load Query controls.
+
+#### Global Keyboard Shortcuts and Tab Safety
+- **New Sub-Tab (`Ctrl+N`):** Works across Browse & Search, Visual Join Builder, Data Operations, SQL Editor, and SSH Terminal.
+- **Close Active Sub-Tab (`Ctrl+W`):** Prompts with a Yes/No confirmation dialog before closing tabs across all multi-tab workspaces, and prompts **Save / Don't Save / Cancel** when closing modified SQL tabs.
 
 ---
 

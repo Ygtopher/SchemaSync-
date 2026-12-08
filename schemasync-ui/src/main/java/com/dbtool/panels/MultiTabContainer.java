@@ -39,8 +39,17 @@ public class MultiTabContainer<T extends JPanel> extends JPanel {
 
         JPanel topPanel = new JPanel(new com.dbtool.ui.components.WrapLayout(FlowLayout.LEFT, 4, 2));
         JButton addBtn = new JButton("+ New " + baseTitle);
+        addBtn.setToolTipText("Open a new " + baseTitle + " tab (Ctrl+N)");
         addBtn.addActionListener(e -> addNewTab());
         topPanel.add(addBtn);
+
+        registerKeyboardAction(e -> addNewTab(),
+                KeyStroke.getKeyStroke(java.awt.event.KeyEvent.VK_N, Toolkit.getDefaultToolkit().getMenuShortcutKeyMaskEx()),
+                JComponent.WHEN_ANCESTOR_OF_FOCUSED_COMPONENT);
+
+        registerKeyboardAction(e -> closeActiveTab(),
+                KeyStroke.getKeyStroke(java.awt.event.KeyEvent.VK_W, Toolkit.getDefaultToolkit().getMenuShortcutKeyMaskEx()),
+                JComponent.WHEN_ANCESTOR_OF_FOCUSED_COMPONENT);
 
         closeAllBtn = new JButton("✕ Close All");
         closeAllBtn.setToolTipText("Close all open " + baseTitle + " tabs");
@@ -212,6 +221,28 @@ public class MultiTabContainer<T extends JPanel> extends JPanel {
                 tabCount = 1;
             }
             updateEmptyState();
+        }
+    }
+
+    public void closeActiveTab() {
+        T active = getActiveTab();
+        if (active != null) {
+            int idx = tabs.indexOf(active);
+            String title = (idx >= 0 && idx < tabbedPane.getTabCount()) ? tabbedPane.getTitleAt(idx) : baseTitle;
+            if (title == null || title.isBlank()) {
+                JLabel lbl = tabTitleLabels.get(active);
+                title = lbl != null ? lbl.getText() : baseTitle;
+            }
+            int confirm = JOptionPane.showConfirmDialog(
+                    this,
+                    "Are you sure you want to close tab '" + title + "'?",
+                    "Confirm Close Tab",
+                    JOptionPane.YES_NO_OPTION,
+                    JOptionPane.QUESTION_MESSAGE
+            );
+            if (confirm == JOptionPane.YES_OPTION) {
+                closeTab(active);
+            }
         }
     }
 

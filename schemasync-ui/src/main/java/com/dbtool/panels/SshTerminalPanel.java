@@ -28,9 +28,17 @@ public class SshTerminalPanel extends JPanel {
         JPanel topBar = new JPanel(new com.dbtool.ui.components.WrapLayout(FlowLayout.LEFT, 6, 4));
         JButton newTabBtn = new JButton("➕ New Terminal Tab");
         newTabBtn.setFont(com.dbtool.util.ThemeManager.getUiFont(Font.BOLD, 12));
-        newTabBtn.setToolTipText("Open another SSH terminal session (concurrent connection)");
+        newTabBtn.setToolTipText("Open another SSH terminal session (Ctrl+N)");
         newTabBtn.addActionListener(e -> addNewSession());
         topBar.add(newTabBtn);
+
+        registerKeyboardAction(e -> addNewSession(),
+                KeyStroke.getKeyStroke(java.awt.event.KeyEvent.VK_N, Toolkit.getDefaultToolkit().getMenuShortcutKeyMaskEx()),
+                JComponent.WHEN_ANCESTOR_OF_FOCUSED_COMPONENT);
+
+        registerKeyboardAction(e -> closeActiveSession(),
+                KeyStroke.getKeyStroke(java.awt.event.KeyEvent.VK_W, Toolkit.getDefaultToolkit().getMenuShortcutKeyMaskEx()),
+                JComponent.WHEN_ANCESTOR_OF_FOCUSED_COMPONENT);
 
         JButton redockAllBtn = new JButton("🗖 Re-dock All");
         redockAllBtn.setToolTipText("Bring all detached floating terminals back into tabs");
@@ -237,6 +245,24 @@ public class SshTerminalPanel extends JPanel {
             if (session.isDetached()) {
                 redockSession(session);
             }
+        }
+    }
+
+    public void closeActiveSession() {
+        Component sel = tabbedPane.getSelectedComponent();
+        if (sel instanceof SshSessionPanel) {
+            SshSessionPanel session = (SshSessionPanel) sel;
+            if (!session.isConnected()) {
+                int confirm = JOptionPane.showConfirmDialog(
+                        this,
+                        "Are you sure you want to close terminal tab '" + session.getSessionTitle() + "'?",
+                        "Confirm Close Tab",
+                        JOptionPane.YES_NO_OPTION,
+                        JOptionPane.QUESTION_MESSAGE
+                );
+                if (confirm != JOptionPane.YES_OPTION) return;
+            }
+            closeSession(session);
         }
     }
 

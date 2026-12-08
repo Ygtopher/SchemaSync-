@@ -32,7 +32,7 @@ import com.dbtool.session.SessionManager;
 import com.dbtool.ui.components.SessionTabBar;
 
 public class Main extends JFrame {
-    public static final String APP_VERSION = "2.4.31";
+    public static final String APP_VERSION = "2.4.32";
     private JTabbedPane tabbedPane;
     private com.dbtool.panels.MultiTabContainer<BrowseTab> browseTabContainer;
     private com.dbtool.panels.MultiTabContainer<VisualJoinTab> joinTabContainer;
@@ -1845,6 +1845,32 @@ public class Main extends JFrame {
         getRootPane().registerKeyboardAction(e -> {
             if (toggleSidebarBtn != null) toggleSidebarBtn.doClick();
         }, KeyStroke.getKeyStroke(KeyEvent.VK_B, Toolkit.getDefaultToolkit().getMenuShortcutKeyMaskEx()), JComponent.WHEN_IN_FOCUSED_WINDOW);
+
+        // Global Ctrl+N shortcut: open a new sub-tab in the active multi-tab workspace
+        getRootPane().registerKeyboardAction(e -> {
+            if (tabbedPane == null) return;
+            Component active = tabbedPane.getSelectedComponent();
+            if (active instanceof com.dbtool.panels.MultiTabContainer<?>) {
+                ((com.dbtool.panels.MultiTabContainer<?>) active).addNewTab();
+            } else if (active instanceof SqlEditorPanel) {
+                ((SqlEditorPanel) active).addNewScratchpad();
+            } else if (active instanceof com.dbtool.panels.SshTerminalPanel) {
+                ((com.dbtool.panels.SshTerminalPanel) active).addNewSession();
+            }
+        }, KeyStroke.getKeyStroke(KeyEvent.VK_N, Toolkit.getDefaultToolkit().getMenuShortcutKeyMaskEx()), JComponent.WHEN_IN_FOCUSED_WINDOW);
+
+        // Global Ctrl+W shortcut: close active sub-tab in the active multi-tab workspace
+        getRootPane().registerKeyboardAction(e -> {
+            if (tabbedPane == null) return;
+            Component active = tabbedPane.getSelectedComponent();
+            if (active instanceof com.dbtool.panels.MultiTabContainer<?>) {
+                ((com.dbtool.panels.MultiTabContainer<?>) active).closeActiveTab();
+            } else if (active instanceof SqlEditorPanel) {
+                ((SqlEditorPanel) active).closeActiveScratchpad();
+            } else if (active instanceof com.dbtool.panels.SshTerminalPanel) {
+                ((com.dbtool.panels.SshTerminalPanel) active).closeActiveSession();
+            }
+        }, KeyStroke.getKeyStroke(KeyEvent.VK_W, Toolkit.getDefaultToolkit().getMenuShortcutKeyMaskEx()), JComponent.WHEN_IN_FOCUSED_WINDOW);
 
         toggleQueryLogBtn = new JButton("📜 Log");
         toggleQueryLogBtn.addActionListener(e -> toggleQueryLog());

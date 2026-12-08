@@ -68,4 +68,40 @@ public class SqlEditorDraftTest {
             assertEquals("-- Write your SQL here\nSELECT 1;", panel.getEditorText().trim());
         });
     }
+
+    @Test
+    void testSaveTabAsSqlAndOpenSqlFileAsTab() throws Exception {
+        File sqlFile = tempDir.resolve("customers_report.sql").toFile();
+        SwingUtilities.invokeAndWait(() -> {
+            SqlEditorPanel panel = new SqlEditorPanel(new DatabaseManager(), false, false);
+            assertEquals("", panel.getEditorText());
+
+            panel.setEditorText("SELECT id, email FROM customers;");
+            assertTrue(panel.saveActiveTabToFile(sqlFile));
+            assertTrue(sqlFile.exists());
+
+            // Modify another file and open it as a second tab
+            try {
+                File secondFile = tempDir.resolve("orders_report.sql").toFile();
+                Files.write(secondFile.toPath(), "SELECT * FROM orders;".getBytes(StandardCharsets.UTF_8));
+                panel.openSqlFileAsTab(secondFile);
+                assertEquals("SELECT * FROM orders;", panel.getEditorText());
+
+                // Opening first file again should focus it rather than duplicating
+                panel.openSqlFileAsTab(sqlFile);
+                assertEquals("SELECT id, email FROM customers;", panel.getEditorText());
+            } catch (Exception ex) {
+                fail(ex);
+            }
+        });
+
+        File defaultDir = SqlEditorPanel.getDefaultSqlScriptsDirectory();
+        assertTrue(defaultDir.isDirectory());
+        assertEquals("SchemaSync SQL", defaultDir.getName());
+
+        java.util.List<File> recents = SqlEditorPanel.getRecentSqlFiles();
+        assertFalse(recents.isEmpty(), "Recent SQL files should record saved/opened files");
+        assertTrue(recents.stream().anyMatch(f -> f.getName().equals("customers_report.sql")));
+        assertTrue(recents.stream().anyMatch(f -> f.getName().equals("orders_report.sql")));
+    }
 }

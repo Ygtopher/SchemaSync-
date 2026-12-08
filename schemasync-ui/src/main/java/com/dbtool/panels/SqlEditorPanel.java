@@ -129,7 +129,6 @@ public class SqlEditorPanel extends JPanel {
     private final JComboBox<String> maxRowsDropdown = new JComboBox<>(new String[]{
             "No Limit (∞)", "50,000", "10,000", "5,000", "1,000", "100,000"
     });
-    private final JComboBox<String> savedQueriesDropdown = new JComboBox<>();
     private java.util.function.Consumer<String> sendToVisualBuilderAction;
     private Runnable onSchemaModified;
     private volatile java.sql.Connection pinnedConnection;
@@ -138,6 +137,8 @@ public class SqlEditorPanel extends JPanel {
     // Multi-Tab SQL Scratchpads state
     private final List<String> scratchpadTitles = new ArrayList<>();
     private final List<String> scratchpadContents = new ArrayList<>();
+    private final List<File> scratchpadFiles = new ArrayList<>();
+    private final List<Boolean> scratchpadDirty = new ArrayList<>();
     private int activeScratchpadIndex = 0;
     private boolean suppressScratchpadSync = false;
     private final JPanel scratchpadTabBar = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 2));
@@ -212,6 +213,8 @@ public class SqlEditorPanel extends JPanel {
         if (openInitialTab) {
             scratchpadTitles.add("Query 1");
             scratchpadContents.add(editor.getText());
+            scratchpadFiles.add(null);
+            scratchpadDirty.add(false);
             activeScratchpadIndex = 0;
         } else {
             // Start with all scratchpad sub-tabs closed by default
@@ -228,6 +231,10 @@ public class SqlEditorPanel extends JPanel {
             private void onChange() {
                 if (!suppressScratchpadSync && activeScratchpadIndex >= 0 && activeScratchpadIndex < scratchpadContents.size()) {
                     scratchpadContents.set(activeScratchpadIndex, editor.getText());
+                    if (activeScratchpadIndex < scratchpadDirty.size() && !Boolean.TRUE.equals(scratchpadDirty.get(activeScratchpadIndex))) {
+                        scratchpadDirty.set(activeScratchpadIndex, true);
+                        rebuildScratchpadTabBar();
+                    }
                 }
                 draftSaveTimer.restart();
             }
@@ -358,9 +365,14 @@ public class SqlEditorPanel extends JPanel {
         });
 
         JButton clearBtn = new JButton("Clear");
-        JButton saveQueryBtn = new JButton("Save Query");
-        JButton loadQueryBtn = new JButton("Load Query");
-        JButton loadSqlFileBtn = new JButton("📂 Load SQL File");
+        JButton loadSqlFileBtn = new JButton("📂 Open .sql");
+        loadSqlFileBtn.setToolTipText("Open a .sql file as a new tab (Ctrl+O)");
+        JButton saveSqlFileBtn = new JButton("💾 Save .sql");
+        saveSqlFileBtn.setToolTipText("Save current tab to .sql file (Ctrl+S)");
+        JButton saveSqlFileAsBtn = new JButton("Save As...");
+        saveSqlFileAsBtn.setToolTipText("Save current tab to a new .sql file (Ctrl+Shift+S)");
+        JButton recentSqlFilesBtn = new JButton("📜 Recent .sql ▾");
+        recentSqlFilesBtn.setToolTipText("Reopen recently opened or saved .sql files");
         JButton toggleHistoryBtn = new JButton("☰");
         toggleHistoryBtn.setToolTipText("Toggle Query History");
         JButton exportCsvBtn = new JButton("Export CSV");
@@ -402,8 +414,6 @@ public class SqlEditorPanel extends JPanel {
             } catch (Exception ex) {}
         });
 
-        savedQueriesDropdown.setPrototypeDisplayValue("Select saved query...");
-
         maxRowsDropdown.setEditable(true);
         maxRowsDropdown.setPreferredSize(new Dimension(115, 26));
         maxRowsDropdown.setToolTipText("Maximum query rows to fetch (select preset or type number; 'No Limit' for unlimited)");
@@ -432,10 +442,10 @@ public class SqlEditorPanel extends JPanel {
         toolbar.add(commitBtn);
         toolbar.add(rollbackBtn);
         toolbar.add(com.dbtool.util.ThemeManager.createToolbarSeparator());
-        toolbar.add(saveQueryBtn);
-        toolbar.add(savedQueriesDropdown);
-        toolbar.add(loadQueryBtn);
         toolbar.add(loadSqlFileBtn);
+        toolbar.add(saveSqlFileBtn);
+        toolbar.add(saveSqlFileAsBtn);
+        toolbar.add(recentSqlFilesBtn);
         toolbar.add(com.dbtool.util.ThemeManager.createToolbarSeparator());
         toolbar.add(exportCsvBtn);
         toolbar.add(exportPdfBtn);
@@ -465,14 +475,22 @@ public class SqlEditorPanel extends JPanel {
         JButton openSqlTabBtn = new JButton("+ New SQL Tab");
         openSqlTabBtn.setAlignmentX(Component.CENTER_ALIGNMENT);
         openSqlTabBtn.addActionListener(e -> addNewScratchpad());
+        JButton openSqlFileEmptyBtn = new JButton("📂 Open .sql File (Ctrl+O)");
+        openSqlFileEmptyBtn.setAlignmentX(Component.CENTER_ALIGNMENT);
+        openSqlFileEmptyBtn.addActionListener(e -> openSqlFileWithDialog());
         emptyBox.add(emptyMsg);
         emptyBox.add(Box.createVerticalStrut(8));
         emptyBox.add(openSqlTabBtn);
+        emptyBox.add(Box.createVerticalStrut(6));
+        emptyBox.add(openSqlFileEmptyBtn);
         emptyEditorState.add(emptyBox);
 
         editorCardPanel.add(editorScroll, "EDITOR");
         editorCardPanel.add(emptyEditorState, "EMPTY");
         ((CardLayout) editorCardPanel.getLayout()).show(editorCardPanel, scratchpadTitles.isEmpty() ? "EMPTY" : "EDITOR");
+
+        installSqlFileDragAndDrop(editor);
+        installSqlFileDragAndDrop(emptyEditorState);
 
         // Editor + toolbar top section
         JPanel topSection = new JPanel(new BorderLayout());
@@ -655,29 +673,57 @@ public class SqlEditorPanel extends JPanel {
             }
         });
 
+        int menuMask = Toolkit.getDefaultToolkit().getMenuShortcutKeyMaskEx();
+        KeyStroke ksSave = KeyStroke.getKeyStroke(java.awt.event.KeyEvent.VK_S, menuMask);
+        KeyStroke ksSaveAs = KeyStroke.getKeyStroke(java.awt.event.KeyEvent.VK_S, menuMask | java.awt.event.InputEvent.SHIFT_DOWN_MASK);
+        KeyStroke ksOpen = KeyStroke.getKeyStroke(java.awt.event.KeyEvent.VK_O, menuMask);
+        KeyStroke ksNewTab = KeyStroke.getKeyStroke(java.awt.event.KeyEvent.VK_N, menuMask);
+        KeyStroke ksCloseTab = KeyStroke.getKeyStroke(java.awt.event.KeyEvent.VK_W, menuMask);
+
+        AbstractAction saveAct = new AbstractAction() {
+            @Override public void actionPerformed(java.awt.event.ActionEvent e) { saveActiveTabWithDialog(false); }
+        };
+        AbstractAction saveAsAct = new AbstractAction() {
+            @Override public void actionPerformed(java.awt.event.ActionEvent e) { saveActiveTabWithDialog(true); }
+        };
+        AbstractAction openAct = new AbstractAction() {
+            @Override public void actionPerformed(java.awt.event.ActionEvent e) { openSqlFileWithDialog(); }
+        };
+        AbstractAction newTabAct = new AbstractAction() {
+            @Override public void actionPerformed(java.awt.event.ActionEvent e) { addNewScratchpad(); }
+        };
+        AbstractAction closeTabAct = new AbstractAction() {
+            @Override public void actionPerformed(java.awt.event.ActionEvent e) { closeActiveScratchpad(); }
+        };
+
+        editor.getInputMap().put(ksSave, "saveSqlFile");
+        editor.getActionMap().put("saveSqlFile", saveAct);
+        editor.getInputMap().put(ksSaveAs, "saveSqlFileAs");
+        editor.getActionMap().put("saveSqlFileAs", saveAsAct);
+        editor.getInputMap().put(ksOpen, "openSqlFile");
+        editor.getActionMap().put("openSqlFile", openAct);
+        editor.getInputMap().put(ksNewTab, "newSqlTab");
+        editor.getActionMap().put("newSqlTab", newTabAct);
+        editor.getInputMap().put(ksCloseTab, "closeSqlTab");
+        editor.getActionMap().put("closeSqlTab", closeTabAct);
+
+        getInputMap(JComponent.WHEN_ANCESTOR_OF_FOCUSED_COMPONENT).put(ksSave, "saveSqlFile");
+        getActionMap().put("saveSqlFile", saveAct);
+        getInputMap(JComponent.WHEN_ANCESTOR_OF_FOCUSED_COMPONENT).put(ksSaveAs, "saveSqlFileAs");
+        getActionMap().put("saveSqlFileAs", saveAsAct);
+        getInputMap(JComponent.WHEN_ANCESTOR_OF_FOCUSED_COMPONENT).put(ksOpen, "openSqlFile");
+        getActionMap().put("openSqlFile", openAct);
+        getInputMap(JComponent.WHEN_ANCESTOR_OF_FOCUSED_COMPONENT).put(ksCloseTab, "closeSqlTab");
+        getActionMap().put("closeSqlTab", closeTabAct);
+
         clearBtn.addActionListener(e -> {
             editor.setText("");
             saveEditorDraft();
         });
-        saveQueryBtn.addActionListener(e -> saveCurrentQuery());
-        loadSqlFileBtn.addActionListener(e -> {
-            javax.swing.JFileChooser fc = new javax.swing.JFileChooser();
-            if (fc.showOpenDialog(this) == javax.swing.JFileChooser.APPROVE_OPTION) {
-                try {
-                    String content = new String(java.nio.file.Files.readAllBytes(fc.getSelectedFile().toPath()), java.nio.charset.StandardCharsets.UTF_8);
-                    editor.setText(content);
-                } catch (Exception ex) {
-                    javax.swing.JOptionPane.showMessageDialog(this, "Failed to read file: " + ex.getMessage(), "Error", javax.swing.JOptionPane.ERROR_MESSAGE);
-                }
-            }
-        });
-        loadQueryBtn.addActionListener(e -> {
-            String sel = (String) savedQueriesDropdown.getSelectedItem();
-            if (sel != null) {
-                Map<String, String> sq = SavedQueries.load();
-                if (sq.containsKey(sel)) editor.setText(sq.get(sel));
-            }
-        });
+        loadSqlFileBtn.addActionListener(e -> openSqlFileWithDialog());
+        saveSqlFileBtn.addActionListener(e -> saveActiveTabWithDialog(false));
+        saveSqlFileAsBtn.addActionListener(e -> saveActiveTabWithDialog(true));
+        recentSqlFilesBtn.addActionListener(e -> showRecentSqlFilesPopup(recentSqlFilesBtn));
         clearHistBtn.addActionListener(e -> { QueryHistory.clear(); historyModel.clear(); });
         toggleHistoryBtn.addActionListener(e -> {
             boolean isVisible = historyPanel.isVisible();
@@ -717,16 +763,6 @@ public class SqlEditorPanel extends JPanel {
                     JMenuItem copyItem = new JMenuItem("📋 Copy SQL");
                     copyItem.addActionListener(evt -> Toolkit.getDefaultToolkit().getSystemClipboard().setContents(new StringSelection(sel), null));
                     popup.add(copyItem);
-
-                    JMenuItem saveNamedItem = new JMenuItem("💾 Save to Named Queries...");
-                    saveNamedItem.addActionListener(evt -> {
-                        String name = JOptionPane.showInputDialog(SqlEditorPanel.this, "Query name:", "Save Query", JOptionPane.PLAIN_MESSAGE);
-                        if (name != null && !name.trim().isEmpty()) {
-                            SavedQueries.save(name.trim(), sel);
-                            refreshSavedQueries();
-                        }
-                    });
-                    popup.add(saveNamedItem);
 
                     popup.addSeparator();
                     javax.swing.JMenuItem delItem = new javax.swing.JMenuItem("🗑 Delete");
@@ -779,7 +815,6 @@ public class SqlEditorPanel extends JPanel {
         });
 
         refreshHistory();
-        refreshSavedQueries();
     }
 
     // --- Multi-Tab SQL Scratchpad Management ---
@@ -792,17 +827,34 @@ public class SqlEditorPanel extends JPanel {
         for (int i = 0; i < scratchpadTitles.size(); i++) {
             final int idx = i;
             String title = scratchpadTitles.get(i);
-            JButton tabBtn = new JButton(title);
+            boolean dirty = i < scratchpadDirty.size() && Boolean.TRUE.equals(scratchpadDirty.get(i));
+            File linkedFile = i < scratchpadFiles.size() ? scratchpadFiles.get(i) : null;
+            JButton tabBtn = new JButton(dirty ? title + " *" : title);
             tabBtn.setMargin(new Insets(1, 8, 1, 8));
             if (i == activeScratchpadIndex) {
                 tabBtn.setFont(tabBtn.getFont().deriveFont(Font.BOLD));
                 tabBtn.setBackground(new Color(52, 101, 164));
                 tabBtn.setForeground(Color.WHITE);
             }
-            tabBtn.setToolTipText("Right-click to rename this query tab");
+            tabBtn.setToolTipText(linkedFile != null
+                    ? linkedFile.getAbsolutePath() + " (Ctrl+S to save, right-click for options)"
+                    : "Right-click to rename or save this query tab as .sql");
             tabBtn.addActionListener(e -> switchToScratchpad(idx));
 
             JPopupMenu scratchMenu = new JPopupMenu();
+            JMenuItem mSave = new JMenuItem("💾 Save .sql (Ctrl+S)");
+            mSave.addActionListener(e -> {
+                switchToScratchpad(idx);
+                saveActiveTabWithDialog(false);
+            });
+            scratchMenu.add(mSave);
+            JMenuItem mSaveAs = new JMenuItem("Save As .sql...");
+            mSaveAs.addActionListener(e -> {
+                switchToScratchpad(idx);
+                saveActiveTabWithDialog(true);
+            });
+            scratchMenu.add(mSaveAs);
+            scratchMenu.addSeparator();
             JMenuItem mRename = new JMenuItem("✏️ Rename Tab...");
             mRename.addActionListener(e -> promptRenameScratchpad(idx));
             scratchMenu.add(mRename);
@@ -858,13 +910,15 @@ public class SqlEditorPanel extends JPanel {
         editor.requestFocusInWindow();
     }
 
-    private void addNewScratchpad() {
+    public void addNewScratchpad() {
         if (activeScratchpadIndex >= 0 && activeScratchpadIndex < scratchpadContents.size()) {
             scratchpadContents.set(activeScratchpadIndex, editor.getText());
         }
         int nextNum = scratchpadTitles.size() + 1;
         scratchpadTitles.add("Query " + nextNum);
         scratchpadContents.add("-- Scratchpad Query " + nextNum + "\nSELECT 1;");
+        scratchpadFiles.add(null);
+        scratchpadDirty.add(false);
         activeScratchpadIndex = scratchpadTitles.size() - 1;
         suppressScratchpadSync = true;
         try {
@@ -905,10 +959,54 @@ public class SqlEditorPanel extends JPanel {
         rebuildScratchpadTabBar();
     }
 
+    public void closeActiveScratchpad() {
+        if (activeScratchpadIndex >= 0 && activeScratchpadIndex < scratchpadTitles.size()) {
+            boolean isDirty = activeScratchpadIndex < scratchpadDirty.size()
+                    && Boolean.TRUE.equals(scratchpadDirty.get(activeScratchpadIndex));
+            if (!isDirty) {
+                String title = scratchpadTitles.get(activeScratchpadIndex);
+                int confirm = JOptionPane.showConfirmDialog(
+                        this,
+                        "Are you sure you want to close SQL tab '" + title + "'?",
+                        "Confirm Close Tab",
+                        JOptionPane.YES_NO_OPTION,
+                        JOptionPane.QUESTION_MESSAGE
+                );
+                if (confirm != JOptionPane.YES_OPTION) return;
+            }
+            closeScratchpad(activeScratchpadIndex);
+        }
+    }
+
     private void closeScratchpad(int index) {
         if (index < 0 || index >= scratchpadTitles.size()) return;
+        boolean isDirty = index < scratchpadDirty.size() && Boolean.TRUE.equals(scratchpadDirty.get(index));
+        if (isDirty) {
+            String title = scratchpadTitles.get(index);
+            int choice = JOptionPane.showOptionDialog(
+                    this,
+                    "Save changes to '" + title + "' before closing?",
+                    "Unsaved SQL Changes",
+                    JOptionPane.YES_NO_CANCEL_OPTION,
+                    JOptionPane.WARNING_MESSAGE,
+                    null,
+                    new String[]{"Save", "Don't Save", "Cancel"},
+                    "Save"
+            );
+            if (choice == 2 || choice == JOptionPane.CLOSED_OPTION) {
+                return;
+            }
+            if (choice == 0) {
+                switchToScratchpad(index);
+                if (!saveActiveTabWithDialog(false)) {
+                    return;
+                }
+            }
+        }
         scratchpadTitles.remove(index);
         scratchpadContents.remove(index);
+        if (index < scratchpadFiles.size()) scratchpadFiles.remove(index);
+        if (index < scratchpadDirty.size()) scratchpadDirty.remove(index);
         if (scratchpadTitles.isEmpty()) {
             activeScratchpadIndex = -1;
             suppressScratchpadSync = true;
@@ -1954,16 +2052,6 @@ public class SqlEditorPanel extends JPanel {
         return new JScrollPane(ta);
     }
 
-    private void saveCurrentQuery() {
-        String sql = editor.getText().trim();
-        if (sql.isEmpty()) return;
-        String name = JOptionPane.showInputDialog(this, "Query name:", "Save Query", JOptionPane.PLAIN_MESSAGE);
-        if (name != null && !name.isEmpty()) {
-            SavedQueries.save(name, sql);
-            refreshSavedQueries();
-        }
-    }
-
     private void refreshHistory() {
         historyModel.clear();
         String kw = historySearchField != null ? historySearchField.getText() : "";
@@ -1985,6 +2073,8 @@ public class SqlEditorPanel extends JPanel {
         if (confirm != JOptionPane.YES_OPTION) return;
         scratchpadTitles.clear();
         scratchpadContents.clear();
+        scratchpadFiles.clear();
+        scratchpadDirty.clear();
         activeScratchpadIndex = -1;
         suppressScratchpadSync = true;
         try {
@@ -1993,6 +2083,242 @@ public class SqlEditorPanel extends JPanel {
             suppressScratchpadSync = false;
         }
         rebuildScratchpadTabBar();
+    }
+
+    /**
+     * Resolves the default SQL scripts folder (prefers OneDrive/Documents/SchemaSync SQL if present).
+     */
+    public static File getDefaultSqlScriptsDirectory() {
+        String userHome = System.getProperty("user.home");
+        File oneDriveDocs = new File(userHome, "OneDrive" + File.separator + "Documents");
+        File baseDocs = oneDriveDocs.isDirectory()
+                ? oneDriveDocs
+                : new File(userHome, "Documents");
+        File sqlDir = new File(baseDocs, "SchemaSync SQL");
+        if (!sqlDir.exists()) {
+            sqlDir.mkdirs();
+        }
+        return sqlDir;
+    }
+
+    public void openSqlFileWithDialog() {
+        Window owner = SwingUtilities.getWindowAncestor(this);
+        Frame parentFrame = owner instanceof Frame ? (Frame) owner : null;
+        FileDialog fd = new FileDialog(parentFrame, "Open SQL File", FileDialog.LOAD);
+        File defaultDir = getDefaultSqlScriptsDirectory();
+        if (activeScratchpadIndex >= 0 && activeScratchpadIndex < scratchpadFiles.size()
+                && scratchpadFiles.get(activeScratchpadIndex) != null
+                && scratchpadFiles.get(activeScratchpadIndex).getParentFile() != null) {
+            defaultDir = scratchpadFiles.get(activeScratchpadIndex).getParentFile();
+        }
+        fd.setDirectory(defaultDir.getAbsolutePath());
+        fd.setFilenameFilter((dir, name) -> name.toLowerCase().endsWith(".sql") || name.toLowerCase().endsWith(".txt"));
+        fd.setVisible(true);
+        if (fd.getFile() == null) return;
+        File selected = new File(fd.getDirectory(), fd.getFile());
+        openSqlFileAsTab(selected);
+    }
+
+    public void openSqlFileAsTab(File file) {
+        if (file == null || !file.isFile()) return;
+        try {
+            String canonical = file.getCanonicalPath();
+            for (int i = 0; i < scratchpadFiles.size(); i++) {
+                File existing = scratchpadFiles.get(i);
+                if (existing != null && existing.getCanonicalPath().equals(canonical)) {
+                    switchToScratchpad(i);
+                    statusLabel.setText("Focused open tab: " + file.getName());
+                    return;
+                }
+            }
+            if (file.length() > 10L * 1024L * 1024L) {
+                int confirm = JOptionPane.showConfirmDialog(
+                        this,
+                        String.format("File '%s' is %.1f MB. Loading large SQL files into the editor may take a moment. Continue?",
+                                file.getName(), file.length() / (1024.0 * 1024.0)),
+                        "Large SQL File",
+                        JOptionPane.YES_NO_OPTION,
+                        JOptionPane.WARNING_MESSAGE
+                );
+                if (confirm != JOptionPane.YES_OPTION) return;
+            }
+            String content = new String(java.nio.file.Files.readAllBytes(file.toPath()), java.nio.charset.StandardCharsets.UTF_8);
+            if (activeScratchpadIndex >= 0 && activeScratchpadIndex < scratchpadContents.size()) {
+                scratchpadContents.set(activeScratchpadIndex, editor.getText());
+            }
+            scratchpadTitles.add(file.getName());
+            scratchpadContents.add(content);
+            scratchpadFiles.add(file);
+            scratchpadDirty.add(false);
+            activeScratchpadIndex = scratchpadTitles.size() - 1;
+            suppressScratchpadSync = true;
+            try {
+                editor.setText(content);
+                editor.setCaretPosition(0);
+            } finally {
+                suppressScratchpadSync = false;
+            }
+            rebuildScratchpadTabBar();
+            editor.requestFocusInWindow();
+            recordRecentSqlFile(file);
+            statusLabel.setText("Opened: " + file.getAbsolutePath());
+        } catch (Exception ex) {
+            JOptionPane.showMessageDialog(this, "Failed to open SQL file: " + ex.getMessage(), "Open Error", JOptionPane.ERROR_MESSAGE);
+        }
+    }
+
+    public boolean saveActiveTabWithDialog(boolean forceSaveAs) {
+        if (activeScratchpadIndex < 0 || activeScratchpadIndex >= scratchpadTitles.size()) {
+            statusLabel.setText("No open SQL tab to save.");
+            return false;
+        }
+        File linked = activeScratchpadIndex < scratchpadFiles.size() ? scratchpadFiles.get(activeScratchpadIndex) : null;
+        if (!forceSaveAs && linked != null) {
+            return saveActiveTabToFile(linked);
+        }
+        Window owner = SwingUtilities.getWindowAncestor(this);
+        Frame parentFrame = owner instanceof Frame ? (Frame) owner : null;
+        FileDialog fd = new FileDialog(parentFrame, "Save SQL File", FileDialog.SAVE);
+        File defaultDir = (linked != null && linked.getParentFile() != null)
+                ? linked.getParentFile()
+                : getDefaultSqlScriptsDirectory();
+        fd.setDirectory(defaultDir.getAbsolutePath());
+        String baseName = linked != null ? linked.getName() : scratchpadTitles.get(activeScratchpadIndex).replaceAll("[^a-zA-Z0-9._-]", "_");
+        if (!baseName.toLowerCase().endsWith(".sql")) {
+            baseName += ".sql";
+        }
+        fd.setFile(baseName);
+        fd.setVisible(true);
+        if (fd.getFile() == null) return false;
+        String chosenName = fd.getFile();
+        if (!chosenName.contains(".")) {
+            chosenName += ".sql";
+        }
+        return saveActiveTabToFile(new File(fd.getDirectory(), chosenName));
+    }
+
+    public boolean saveActiveTabToFile(File targetFile) {
+        if (targetFile == null || activeScratchpadIndex < 0 || activeScratchpadIndex >= scratchpadTitles.size()) {
+            return false;
+        }
+        try {
+            if (targetFile.getParentFile() != null && !targetFile.getParentFile().exists()) {
+                targetFile.getParentFile().mkdirs();
+            }
+            String text = editor.getText();
+            java.nio.file.Files.write(targetFile.toPath(), text.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            scratchpadContents.set(activeScratchpadIndex, text);
+            while (scratchpadFiles.size() <= activeScratchpadIndex) scratchpadFiles.add(null);
+            while (scratchpadDirty.size() <= activeScratchpadIndex) scratchpadDirty.add(false);
+            scratchpadFiles.set(activeScratchpadIndex, targetFile);
+            scratchpadTitles.set(activeScratchpadIndex, targetFile.getName());
+            scratchpadDirty.set(activeScratchpadIndex, false);
+            rebuildScratchpadTabBar();
+            recordRecentSqlFile(targetFile);
+            statusLabel.setText("Saved: " + targetFile.getAbsolutePath());
+            return true;
+        } catch (Exception ex) {
+            JOptionPane.showMessageDialog(this, "Failed to save SQL file: " + ex.getMessage(), "Save Error", JOptionPane.ERROR_MESSAGE);
+            return false;
+        }
+    }
+
+    private void installSqlFileDragAndDrop(Component target) {
+        if (target == null) return;
+        new java.awt.dnd.DropTarget(target, java.awt.dnd.DnDConstants.ACTION_COPY, new java.awt.dnd.DropTargetAdapter() {
+            @Override
+            @SuppressWarnings("unchecked")
+            public void drop(java.awt.dnd.DropTargetDropEvent dtde) {
+                try {
+                    if (!dtde.isDataFlavorSupported(java.awt.datatransfer.DataFlavor.javaFileListFlavor)) {
+                        dtde.rejectDrop();
+                        return;
+                    }
+                    dtde.acceptDrop(java.awt.dnd.DnDConstants.ACTION_COPY);
+                    List<File> dropped = (List<File>) dtde.getTransferable().getTransferData(java.awt.datatransfer.DataFlavor.javaFileListFlavor);
+                    boolean handled = false;
+                    if (dropped != null) {
+                        for (File f : dropped) {
+                            if (f != null && f.isFile()) {
+                                String n = f.getName().toLowerCase();
+                                if (n.endsWith(".sql") || n.endsWith(".txt")) {
+                                    openSqlFileAsTab(f);
+                                    handled = true;
+                                }
+                            }
+                        }
+                    }
+                    dtde.dropComplete(handled);
+                } catch (Exception ex) {
+                    dtde.dropComplete(false);
+                }
+            }
+        }, true);
+    }
+
+    public static List<File> getRecentSqlFiles() {
+        List<File> result = new ArrayList<>();
+        try {
+            File store = FileUtil.getSaveFile("recent_sql_files.txt");
+            if (store.isFile()) {
+                List<String> lines = java.nio.file.Files.readAllLines(store.toPath(), java.nio.charset.StandardCharsets.UTF_8);
+                for (String line : lines) {
+                    if (line != null && !line.trim().isEmpty()) {
+                        File f = new File(line.trim());
+                        if (f.isFile() && !result.contains(f)) {
+                            result.add(f);
+                        }
+                    }
+                }
+            }
+        } catch (Exception ignored) {}
+        return result;
+    }
+
+    public static void recordRecentSqlFile(File file) {
+        if (file == null || !file.isFile()) return;
+        try {
+            String canonical = file.getCanonicalPath();
+            List<String> updated = new ArrayList<>();
+            updated.add(canonical);
+            for (File existing : getRecentSqlFiles()) {
+                String ec = existing.getCanonicalPath();
+                if (!ec.equals(canonical)) {
+                    updated.add(ec);
+                }
+                if (updated.size() >= 15) break;
+            }
+            File store = FileUtil.getSaveFile("recent_sql_files.txt");
+            java.nio.file.Files.write(store.toPath(), updated, java.nio.charset.StandardCharsets.UTF_8);
+        } catch (Exception ignored) {}
+    }
+
+    private void showRecentSqlFilesPopup(Component invoker) {
+        JPopupMenu menu = new JPopupMenu();
+        List<File> recents = getRecentSqlFiles();
+        if (recents.isEmpty()) {
+            JMenuItem empty = new JMenuItem("(No recent .sql files yet)");
+            empty.setEnabled(false);
+            menu.add(empty);
+        } else {
+            for (File f : recents) {
+                String parent = f.getParentFile() != null ? f.getParentFile().getName() : "";
+                JMenuItem item = new JMenuItem(f.getName() + (parent.isEmpty() ? "" : "  (" + parent + ")"));
+                item.setToolTipText(f.getAbsolutePath());
+                item.addActionListener(e -> openSqlFileAsTab(f));
+                menu.add(item);
+            }
+            menu.addSeparator();
+            JMenuItem clearItem = new JMenuItem("Clear Recent List");
+            clearItem.addActionListener(e -> {
+                try {
+                    File store = FileUtil.getSaveFile("recent_sql_files.txt");
+                    if (store.exists()) store.delete();
+                } catch (Exception ignored) {}
+            });
+            menu.add(clearItem);
+        }
+        menu.show(invoker, 0, invoker.getHeight());
     }
 
     private void updateResultTabButtons() {
@@ -2014,11 +2340,6 @@ public class SqlEditorPanel extends JPanel {
 
     public String getEditorText() {
         return editor != null ? editor.getText() : "";
-    }
-
-    public void refreshSavedQueries() {
-        savedQueriesDropdown.removeAllItems();
-        for (String name : SavedQueries.load().keySet()) savedQueriesDropdown.addItem(name);
     }
 
     public static synchronized void setDraftFileForTesting(File file) {
