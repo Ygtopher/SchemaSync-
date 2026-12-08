@@ -427,6 +427,7 @@ import java.util.List;
             northScroll.getVerticalScrollBar().setUnitIncrement(16);
 
             JScrollPane browseScroll = new JScrollPane(browseTable);
+            com.dbtool.util.TableRowUtilities.addRowNumbers(browseTable, browseScroll);
             browseScroll.getVerticalScrollBar().addAdjustmentListener(e -> {
                 if (!e.getValueIsAdjusting()) {
                     javax.swing.JScrollBar scrollBar = (javax.swing.JScrollBar) e.getAdjustable();

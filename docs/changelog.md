@@ -1,8 +1,16 @@
 # SchemaSync Changelog & Version History
 
-**Current Version:** 2.4.33  
+**Current Version:** 2.4.34  
 **Author:** NSENGIYUMVA Christophe  
 *Copyright © 2026 NSENGIYUMVA Christophe. All rights reserved.*
+
+---
+
+## [v2.4.34] - 2026-12-08
+### Row Numbering in Browse and Search
+
+#### Browse and Search
+- **Row Number Header:** Added a 1-based row-numbering column (`1, 2, 3, ...`) to the Browse & Search data table via `TableRowUtilities.addRowNumbers(...)`, matching Visual Join Builder and SQL Editor.
 
 ---
 
