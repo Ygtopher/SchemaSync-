@@ -1,8 +1,17 @@
 # SchemaSync Changelog & Version History
 
-**Current Version:** 2.4.32  
+**Current Version:** 2.4.33  
 **Author:** NSENGIYUMVA Christophe  
 *Copyright © 2026 NSENGIYUMVA Christophe. All rights reserved.*
+
+---
+
+## [v2.4.33] - 2026-12-08
+### ProGuard Bytecode Obfuscation for Distribution Builds
+
+#### Build and Security
+- **ProGuard Bytecode Obfuscation:** Integrated ProGuard 7.5.0 into the Maven package pipeline before Launch4j and `jpackage`, obfuscating internal `com.dbtool.*` classes, methods, and fields and stripping debug metadata (`SourceFile`, `LineNumberTable`, `LocalVariableTable`) across `SchemaSync.jar`, `SchemaSync.exe`, and native installers.
+- **Runtime Preservation:** Configured [proguard.pro](schemasync-ui/proguard.pro) keep-rules for `Main`, enums, `Serializable` types, Jackson-serialized models/configs, and third-party libraries.
 
 ---
 
