@@ -1,8 +1,17 @@
 # SchemaSync Changelog & Version History
 
-**Current Version:** 2.4.37  
+**Current Version:** 2.4.38  
 **Author:** NSENGIYUMVA Christophe  
 *Copyright © 2026 NSENGIYUMVA Christophe. All rights reserved.*
+
+---
+
+## [v2.4.38] - 2026-12-09
+### Fast SCP File Upload Streaming
+
+#### SSH / SFTP File Manager
+- **Fast SCP Streaming Primary:** Added raw SCP upload streaming (`scp -t`) in 256 KB chunks to eliminate per-chunk SFTP ACK round-trips and unlock multi-MB/s upload speeds over LAN/VPN.
+- **Pipelined SFTP Fallback:** Updated the SFTP fallback to `channel.put(InputStream, ...)` so `setBulkRequests(64)` pipelining is used whenever SCP is unavailable on the server.
 
 ---
 

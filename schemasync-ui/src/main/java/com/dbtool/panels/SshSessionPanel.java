@@ -851,7 +851,9 @@ public class SshSessionPanel extends JPanel {
                     final long fileBytes = Math.max(1L, file.length());
                     SftpProgressMonitor monitor = createTransferMonitor("Uploading", file.getName(), curIdx, totalFiles, fileBytes);
                     try {
-                        streamUploadFile(uploadChannel, file, remoteDest, monitor);
+                        if (!fastScpUpload(file, remoteDest, monitor)) {
+                            streamUploadFile(uploadChannel, file, remoteDest, monitor);
+                        }
                     } catch (Exception firstEx) {
                         if (transferCancelled.get()) break;
                         // Retry once with a fresh SFTP channel if the pipe closed
@@ -886,18 +888,70 @@ public class SshSessionPanel extends JPanel {
         }).start();
     }
 
-    private void streamUploadFile(ChannelSftp channel, File localFile, String remoteDest, SftpProgressMonitor monitor) throws Exception {
-        byte[] buf = new byte[262144]; // 256 KB buffered streaming
-        try (InputStream in = new java.io.BufferedInputStream(new java.io.FileInputStream(localFile), buf.length);
-             java.io.OutputStream out = new java.io.BufferedOutputStream(channel.put(remoteDest, monitor, ChannelSftp.OVERWRITE), buf.length)) {
-            int read;
-            while ((read = in.read(buf)) != -1) {
-                if (transferCancelled.get()) {
-                    throw new java.io.IOException("Transfer cancelled by user.");
-                }
-                out.write(buf, 0, read);
-            }
+    private boolean fastScpUpload(File localFile, String remoteDest, SftpProgressMonitor monitor) {
+        if (session == null || !session.isConnected()) return false;
+        com.jcraft.jsch.ChannelExec exec = null;
+        try {
+            String escapedDest = "'" + remoteDest.replace("'", "'\\''") + "'";
+            exec = (com.jcraft.jsch.ChannelExec) session.openChannel("exec");
+            exec.setCommand("scp -t " + escapedDest);
+
+            OutputStream out = exec.getOutputStream();
+            InputStream in = exec.getInputStream();
+            exec.connect(10000);
+
+            if (checkScpAck(in) != 0) return false;
+
+            long fileSize = localFile.length();
+            String header = "C0644 " + fileSize + " " + localFile.getName() + "\n";
+            out.write(header.getBytes(java.nio.charset.StandardCharsets.UTF_8));
             out.flush();
+            if (checkScpAck(in) != 0) return false;
+
+            monitor.init(SftpProgressMonitor.PUT, localFile.getAbsolutePath(), remoteDest, fileSize);
+            byte[] buf = new byte[262144]; // 256 KB streaming chunks
+            try (InputStream fis = new java.io.BufferedInputStream(new java.io.FileInputStream(localFile), buf.length)) {
+                int len;
+                while ((len = fis.read(buf)) != -1) {
+                    if (transferCancelled.get()) {
+                        return true; // aborted by user, do not fall back to SFTP
+                    }
+                    out.write(buf, 0, len);
+                    if (!monitor.count(len)) {
+                        return true;
+                    }
+                }
+            }
+            out.write(0);
+            out.flush();
+            if (checkScpAck(in) != 0) return false;
+            monitor.end();
+            return true;
+        } catch (Exception ignored) {
+            return false;
+        } finally {
+            if (exec != null && exec.isConnected()) {
+                try { exec.disconnect(); } catch (Exception ignored) {}
+            }
+        }
+    }
+
+    private static int checkScpAck(InputStream in) throws java.io.IOException {
+        int b = in.read();
+        if (b == 0 || b == -1) return b;
+        if (b == 1 || b == 2) {
+            StringBuilder sb = new StringBuilder();
+            int c;
+            while ((c = in.read()) != '\n' && c != -1) {
+                sb.append((char) c);
+            }
+        }
+        return b;
+    }
+
+    private void streamUploadFile(ChannelSftp channel, File localFile, String remoteDest, SftpProgressMonitor monitor) throws Exception {
+        try (InputStream in = new java.io.BufferedInputStream(new java.io.FileInputStream(localFile), 262144)) {
+            channel.put(in, remoteDest, monitor, ChannelSftp.OVERWRITE);
         }
     }
 
