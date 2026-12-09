@@ -1,8 +1,21 @@
 # SchemaSync Changelog & Version History
 
-**Current Version:** 2.4.34  
+**Current Version:** 2.4.35  
 **Author:** NSENGIYUMVA Christophe  
 *Copyright © 2026 NSENGIYUMVA Christophe. All rights reserved.*
+
+---
+
+## [v2.4.35] - 2026-12-09
+### SFTP Upload Reliability and ProGuard Profile Fix
+
+#### SSH / SFTP File Manager
+- **Fixed SFTP Pipe Closed Error:** Dedicated `ChannelSftp` instances are now opened for uploads and downloads with automatic single-retry recovery if the pipe drops, preventing concurrent directory-browsing packet corruption.
+- **Keep-Alive and Auto-Reconnect:** Enabled `ServerAliveInterval` (15s) on SSH sessions and synchronized `ensureSftpChannel()` recovery in directory listing.
+
+#### Build and Obfuscation
+- **Fixed Profiles Dialog Under ProGuard:** Preserved `com.dbtool.core.config.**`, `com.dbtool.core.model.**`, and Jackson-serialized snapshot/history classes in [proguard.pro](schemasync-ui/proguard.pro), fixing `UnrecognizedPropertyException` when opening Profiles.
+- **Prevented Double-Obfuscation and Secured Delta Patches:** Separated `maven-shade-plugin` output to `SchemaSync-shaded.jar` before ProGuard, and updated `SchemaSync-patch.jar` to package ProGuard-obfuscated classes.
 
 ---
 

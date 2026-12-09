@@ -7,7 +7,7 @@
     <parent>
         <groupId>com.dbtool</groupId>
         <artifactId>schemasync-parent</artifactId>
-        <version>2.4.34</version>
+        <version>2.4.35</version>
     </parent>
 
     <artifactId>schemasync-ui</artifactId>
@@ -98,6 +98,7 @@
                             <goal>shade</goal>
                         </goals>
                         <configuration>
+                            <outputFile>${project.build.directory}/${project.build.finalName}-shaded.jar</outputFile>
                             <transformers>
                                 <transformer implementation="org.apache.maven.plugins.shade.resource.ManifestResourceTransformer">
                                     <mainClass>com.dbtool.Main</mainClass>
@@ -133,8 +134,8 @@
                 </executions>
                 <configuration>
                     <obfuscate>true</obfuscate>
-                    <injar>${project.build.finalName}.jar</injar>
-                    <outjar>${project.build.finalName}-obf.jar</outjar>
+                    <injar>${project.build.finalName}-shaded.jar</injar>
+                    <outjar>${project.build.finalName}.jar</outjar>
                     <proguardInclude>${project.basedir}/proguard.pro</proguardInclude>
                     <libs>
                         <lib>${java.home}/jmods</lib>
@@ -162,18 +163,15 @@
                         </goals>
                         <configuration>
                             <target>
-                                <move file="${project.build.directory}/${project.build.finalName}-obf.jar"
-                                      tofile="${project.build.directory}/${project.build.finalName}.jar"
-                                      overwrite="true"/>
                                 <copy file="${project.build.directory}/${project.build.finalName}.jar"
                                       tofile="${maven.multiModuleProjectDirectory}/release/${project.build.finalName}.jar"
                                       overwrite="true"/>
-                                <!-- Build complete lightweight delta patch JAR containing BOTH schemasync-ui AND schemasync-core classes & resources,
+                                <!-- Build complete lightweight delta patch JAR from the ProGuard-obfuscated JAR (both UI & Core com/dbtool/** + resources),
                                      plus commons-compress 1.25.0 so legacy installations with 1.21 get POI XLSX export fixed via 1-click delta patch -->
                                 <jar destfile="${maven.multiModuleProjectDirectory}/release/SchemaSync-patch.jar"
                                      duplicate="preserve">
-                                    <fileset dir="${project.build.outputDirectory}"/>
-                                    <fileset dir="${maven.multiModuleProjectDirectory}/schemasync-core/target/classes"/>
+                                    <zipfileset src="${project.build.directory}/${project.build.finalName}.jar"
+                                                includes="com/dbtool/**,icons/**,themes/**,logback.xml,*.properties"/>
                                     <zipfileset src="${org.apache.commons:commons-compress:jar}"
                                                 includes="org/apache/commons/compress/**"/>
                                 </jar>

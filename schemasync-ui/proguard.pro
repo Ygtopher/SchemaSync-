@@ -8,7 +8,7 @@
 -dontwarn **
 -ignorewarnings
 -useuniqueclassmembernames
--keeppackagenames com.dbtool.model,com.dbtool.config
+-keeppackagenames com.dbtool.model,com.dbtool.config,com.dbtool.core.config,com.dbtool.core.model
 -adaptclassstrings
 -keepattributes Exceptions,InnerClasses,Signature,EnclosingMethod,*Annotation*
 
@@ -21,9 +21,15 @@
 # Keep Jackson-serialized models, config, and usage tracker data intact
 -keep class com.dbtool.model.** { *; }
 -keep class com.dbtool.config.** { *; }
+-keep class com.dbtool.core.config.** { *; }
 -keep class com.dbtool.core.model.** { *; }
--keep class com.dbtool.util.AppUsageTracker$UsageStatsData { *; }
--keep class com.dbtool.util.QueryHistory$HistoryMetadata { *; }
+-keep class com.dbtool.panels.SchemaDriftDialog$SchemaSnapshot* { *; }
+-keep class com.dbtool.panels.SchemaDriftDialog$TableSnapshot* { *; }
+-keep class com.dbtool.panels.SchemaDriftDialog$ColumnSnapshot* { *; }
+-keep class com.dbtool.panels.SchemaDriftDialog$IndexSnapshot* { *; }
+-keep class com.dbtool.util.AppUsageTracker$* { *; }
+-keep class com.dbtool.util.QueryHistory$* { *; }
+-keep class com.dbtool.util.SessionRecoveryManager$* { *; }
 -keep class com.dbtool.util.ConnectionProfile* { *; }
 -keep class com.dbtool.util.SessionSnapshot* { *; }
 -keepclassmembers class * {

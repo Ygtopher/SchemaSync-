@@ -65,6 +65,7 @@ public class SshSessionPanel extends JPanel {
     private Session session;
     private ChannelShell shellChannel;
     private ChannelSftp sftpChannel;
+    private final Object sftpLock = new Object();
     private JTextArea notesArea = new JTextArea();
 
     private Timer metricsTimer;
@@ -684,6 +685,8 @@ public class SshSessionPanel extends JPanel {
                 jsch = new JSch();
                 session = jsch.getSession(user, host, finalPort);
                 session.setPassword(pass);
+                session.setServerAliveInterval(15000);
+                session.setServerAliveCountMax(4);
                 com.dbtool.panels.terminal.SshHostKeyPolicy.configure(jsch, session, this);
                 session.connect(10000);
 
@@ -750,11 +753,25 @@ public class SshSessionPanel extends JPanel {
         }).start();
     }
 
+    private ChannelSftp ensureSftpChannel() throws Exception {
+        if (session == null || !session.isConnected()) {
+            throw new java.io.IOException("SSH session is not connected.");
+        }
+        if (sftpChannel == null || !sftpChannel.isConnected() || sftpChannel.isClosed()) {
+            sftpChannel = (ChannelSftp) session.openChannel("sftp");
+            sftpChannel.connect(5000);
+        }
+        return sftpChannel;
+    }
+
     private void loadDirectory(DefaultMutableTreeNode parentNode, String path) {
-        if (sftpChannel == null) return;
+        if (session == null || !session.isConnected()) return;
         new Thread(() -> {
             try {
-                Vector<ChannelSftp.LsEntry> entriesVector = sftpChannel.ls(path);
+                Vector<ChannelSftp.LsEntry> entriesVector;
+                synchronized (sftpLock) {
+                    entriesVector = ensureSftpChannel().ls(path);
+                }
                 List<ChannelSftp.LsEntry> entries = new ArrayList<>(entriesVector);
                 entries.sort((a, b) -> {
                     if (a.getAttrs().isDir() && !b.getAttrs().isDir()) return -1;
@@ -784,17 +801,45 @@ public class SshSessionPanel extends JPanel {
     }
 
     private void uploadFiles(List<File> files, SftpFileNode dirNode, DefaultMutableTreeNode node) {
-        if (sftpChannel == null) return;
+        if (session == null || !session.isConnected()) {
+            JOptionPane.showMessageDialog(this, "SSH session is not connected.", "Upload Error", JOptionPane.ERROR_MESSAGE);
+            return;
+        }
         new Thread(() -> {
-            for (File file : files) {
-                if (file.isDirectory()) continue;
-                try {
+            ChannelSftp uploadChannel = null;
+            try {
+                uploadChannel = (ChannelSftp) session.openChannel("sftp");
+                uploadChannel.connect(10000);
+                for (File file : files) {
+                    if (file.isDirectory()) continue;
                     String remoteDest = dirNode.fullPath;
                     if (!remoteDest.endsWith("/")) remoteDest += "/";
                     remoteDest += file.getName();
-                    sftpChannel.put(file.getAbsolutePath(), remoteDest);
-                } catch (Exception e) {
-                    SwingUtilities.invokeLater(() -> JOptionPane.showMessageDialog(this, "Failed to upload " + file.getName() + ": " + e.getMessage()));
+                    try {
+                        uploadChannel.put(file.getAbsolutePath(), remoteDest);
+                    } catch (Exception firstEx) {
+                        // Retry once with a fresh SFTP channel if the pipe closed
+                        if (uploadChannel != null && uploadChannel.isConnected()) {
+                            try { uploadChannel.disconnect(); } catch (Exception ignored) {}
+                        }
+                        if (session != null && session.isConnected()) {
+                            uploadChannel = (ChannelSftp) session.openChannel("sftp");
+                            uploadChannel.connect(10000);
+                            uploadChannel.put(file.getAbsolutePath(), remoteDest);
+                        } else {
+                            throw firstEx;
+                        }
+                    }
+                }
+            } catch (Exception e) {
+                SwingUtilities.invokeLater(() -> JOptionPane.showMessageDialog(
+                        this,
+                        "Failed to upload file(s): " + e.getMessage(),
+                        "Upload Error",
+                        JOptionPane.ERROR_MESSAGE));
+            } finally {
+                if (uploadChannel != null && uploadChannel.isConnected()) {
+                    try { uploadChannel.disconnect(); } catch (Exception ignored) {}
                 }
             }
             loadDirectory(node, dirNode.fullPath);
@@ -802,17 +847,24 @@ public class SshSessionPanel extends JPanel {
     }
 
     private void downloadFile(SftpFileNode fileNode) {
-        if (sftpChannel == null) return;
+        if (session == null || !session.isConnected()) return;
         JFileChooser chooser = new JFileChooser();
         chooser.setSelectedFile(new File(fileNode.name));
         if (chooser.showSaveDialog(this) == JFileChooser.APPROVE_OPTION) {
             File dest = chooser.getSelectedFile();
             new Thread(() -> {
+                ChannelSftp dlChannel = null;
                 try {
-                    sftpChannel.get(fileNode.fullPath, dest.getAbsolutePath());
+                    dlChannel = (ChannelSftp) session.openChannel("sftp");
+                    dlChannel.connect(10000);
+                    dlChannel.get(fileNode.fullPath, dest.getAbsolutePath());
                     SwingUtilities.invokeLater(() -> JOptionPane.showMessageDialog(this, "Downloaded " + fileNode.name));
                 } catch (Exception e) {
                     SwingUtilities.invokeLater(() -> JOptionPane.showMessageDialog(this, "Failed to download: " + e.getMessage()));
+                } finally {
+                    if (dlChannel != null && dlChannel.isConnected()) {
+                        try { dlChannel.disconnect(); } catch (Exception ignored) {}
+                    }
                 }
             }).start();
         }
