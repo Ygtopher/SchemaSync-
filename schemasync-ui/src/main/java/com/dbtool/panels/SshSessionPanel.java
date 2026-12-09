@@ -708,6 +708,10 @@ public class SshSessionPanel extends JPanel {
                 jsch = new JSch();
                 session = jsch.getSession(user, host, finalPort);
                 session.setPassword(pass);
+                session.setConfig("cipher.c2s", "aes128-gcm@openssh.com,aes256-gcm@openssh.com,aes128-ctr,aes256-ctr");
+                session.setConfig("cipher.s2c", "aes128-gcm@openssh.com,aes256-gcm@openssh.com,aes128-ctr,aes256-ctr");
+                session.setConfig("compression.c2s", "none");
+                session.setConfig("compression.s2c", "none");
                 session.setServerAliveInterval(15000);
                 session.setServerAliveCountMax(4);
                 com.dbtool.panels.terminal.SshHostKeyPolicy.configure(jsch, session, this);
@@ -834,6 +838,7 @@ public class SshSessionPanel extends JPanel {
             try {
                 uploadChannel = (ChannelSftp) session.openChannel("sftp");
                 uploadChannel.connect(10000);
+                try { uploadChannel.setBulkRequests(64); } catch (Exception ignored) {}
                 int totalFiles = (int) files.stream().filter(f -> !f.isDirectory()).count();
                 int fileIdx = 0;
                 for (File file : files) {
@@ -846,7 +851,7 @@ public class SshSessionPanel extends JPanel {
                     final long fileBytes = Math.max(1L, file.length());
                     SftpProgressMonitor monitor = createTransferMonitor("Uploading", file.getName(), curIdx, totalFiles, fileBytes);
                     try {
-                        uploadChannel.put(file.getAbsolutePath(), remoteDest, monitor);
+                        streamUploadFile(uploadChannel, file, remoteDest, monitor);
                     } catch (Exception firstEx) {
                         if (transferCancelled.get()) break;
                         // Retry once with a fresh SFTP channel if the pipe closed
@@ -856,7 +861,8 @@ public class SshSessionPanel extends JPanel {
                         if (session != null && session.isConnected()) {
                             uploadChannel = (ChannelSftp) session.openChannel("sftp");
                             uploadChannel.connect(10000);
-                            uploadChannel.put(file.getAbsolutePath(), remoteDest, monitor);
+                            try { uploadChannel.setBulkRequests(64); } catch (Exception ignored) {}
+                            streamUploadFile(uploadChannel, file, remoteDest, monitor);
                         } else {
                             throw firstEx;
                         }
@@ -880,16 +886,33 @@ public class SshSessionPanel extends JPanel {
         }).start();
     }
 
+    private void streamUploadFile(ChannelSftp channel, File localFile, String remoteDest, SftpProgressMonitor monitor) throws Exception {
+        byte[] buf = new byte[262144]; // 256 KB buffered streaming
+        try (InputStream in = new java.io.BufferedInputStream(new java.io.FileInputStream(localFile), buf.length);
+             java.io.OutputStream out = new java.io.BufferedOutputStream(channel.put(remoteDest, monitor, ChannelSftp.OVERWRITE), buf.length)) {
+            int read;
+            while ((read = in.read(buf)) != -1) {
+                if (transferCancelled.get()) {
+                    throw new java.io.IOException("Transfer cancelled by user.");
+                }
+                out.write(buf, 0, read);
+            }
+            out.flush();
+        }
+    }
+
     private SftpProgressMonitor createTransferMonitor(String verb, String fileName, int fileIndex, int totalFiles, long fallbackTotal) {
         return new SftpProgressMonitor() {
             private long maxBytes = fallbackTotal;
             private long transferred = 0L;
+            private long startTimeMs = System.currentTimeMillis();
             private long lastUiUpdate = 0L;
 
             @Override
             public void init(int op, String src, String dest, long max) {
                 if (max > 0) this.maxBytes = max;
                 this.transferred = 0L;
+                this.startTimeMs = System.currentTimeMillis();
                 SwingUtilities.invokeLater(() -> {
                     transferProgressBar.setValue(0);
                     transferProgressBar.setString("0%");
@@ -907,7 +930,10 @@ public class SshSessionPanel extends JPanel {
                 if (now - lastUiUpdate >= 80 || transferred >= maxBytes) {
                     lastUiUpdate = now;
                     int pct = maxBytes > 0 ? (int) Math.min(100, (transferred * 100L) / maxBytes) : 0;
-                    String sizeInfo = String.format("%.1f / %.1f MB", transferred / (1024.0 * 1024.0), maxBytes / (1024.0 * 1024.0));
+                    double elapsedSec = Math.max(0.05, (now - startTimeMs) / 1000.0);
+                    double mbPerSec = (transferred / (1024.0 * 1024.0)) / elapsedSec;
+                    String sizeInfo = String.format("%.1f / %.1f MB • %.1f MB/s",
+                            transferred / (1024.0 * 1024.0), maxBytes / (1024.0 * 1024.0), mbPerSec);
                     SwingUtilities.invokeLater(() -> {
                         transferProgressBar.setValue(pct);
                         transferProgressBar.setString(pct + "% (" + sizeInfo + ")");

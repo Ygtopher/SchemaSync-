@@ -1,8 +1,17 @@
 # SchemaSync Changelog & Version History
 
-**Current Version:** 2.4.36  
+**Current Version:** 2.4.37  
 **Author:** NSENGIYUMVA Christophe  
 *Copyright © 2026 NSENGIYUMVA Christophe. All rights reserved.*
+
+---
+
+## [v2.4.37] - 2026-12-09
+### High-Speed SFTP Uploads and Live Transfer Speed Readout
+
+#### SSH / SFTP File Manager
+- **High-Throughput SFTP Streaming:** Enabled `setBulkRequests(64)` pipelining, 256 KB buffered upload streaming, hardware-accelerated `aes128-gcm@openssh.com` / `aes256-gcm@openssh.com` cipher preference, and disabled redundant SSH compression for faster uploads.
+- **Live Speed Readout:** Added real-time `MB/s` transfer speed alongside percentage and MB progress in the SFTP transfer bar.
 
 ---
 
