@@ -66,6 +66,10 @@ public class SshSessionPanel extends JPanel {
     private ChannelShell shellChannel;
     private ChannelSftp sftpChannel;
     private final Object sftpLock = new Object();
+    private final JPanel transferProgressPanel = new JPanel(new BorderLayout(4, 2));
+    private final JLabel transferStatusLabel = new JLabel("Uploading...");
+    private final JProgressBar transferProgressBar = new JProgressBar(0, 100);
+    private final java.util.concurrent.atomic.AtomicBoolean transferCancelled = new java.util.concurrent.atomic.AtomicBoolean(false);
     private JTextArea notesArea = new JTextArea();
 
     private Timer metricsTimer;
@@ -388,6 +392,25 @@ public class SshSessionPanel extends JPanel {
 
         treePanel.add(pathPanel, BorderLayout.NORTH);
         treePanel.add(new JScrollPane(fileTree), BorderLayout.CENTER);
+
+        transferProgressPanel.setBorder(BorderFactory.createEmptyBorder(4, 4, 4, 4));
+        transferStatusLabel.setFont(ThemeManager.getUiFont(Font.PLAIN, 11));
+        transferProgressBar.setStringPainted(true);
+        JButton cancelTransferBtn = new JButton("✕");
+        cancelTransferBtn.setMargin(new Insets(0, 4, 0, 4));
+        cancelTransferBtn.setToolTipText("Cancel transfer");
+        cancelTransferBtn.addActionListener(e -> {
+            transferCancelled.set(true);
+            transferStatusLabel.setText("Cancelling transfer...");
+        });
+        JPanel transferTopRow = new JPanel(new BorderLayout(4, 0));
+        transferTopRow.setOpaque(false);
+        transferTopRow.add(transferStatusLabel, BorderLayout.CENTER);
+        transferTopRow.add(cancelTransferBtn, BorderLayout.EAST);
+        transferProgressPanel.add(transferTopRow, BorderLayout.NORTH);
+        transferProgressPanel.add(transferProgressBar, BorderLayout.CENTER);
+        transferProgressPanel.setVisible(false);
+        treePanel.add(transferProgressPanel, BorderLayout.SOUTH);
 
         JSplitPane splitPane = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, treePanel, terminalPanel);
         splitPane.setDividerLocation(220);
@@ -805,19 +828,27 @@ public class SshSessionPanel extends JPanel {
             JOptionPane.showMessageDialog(this, "SSH session is not connected.", "Upload Error", JOptionPane.ERROR_MESSAGE);
             return;
         }
+        transferCancelled.set(false);
         new Thread(() -> {
             ChannelSftp uploadChannel = null;
             try {
                 uploadChannel = (ChannelSftp) session.openChannel("sftp");
                 uploadChannel.connect(10000);
+                int totalFiles = (int) files.stream().filter(f -> !f.isDirectory()).count();
+                int fileIdx = 0;
                 for (File file : files) {
-                    if (file.isDirectory()) continue;
+                    if (file.isDirectory() || transferCancelled.get()) continue;
+                    fileIdx++;
                     String remoteDest = dirNode.fullPath;
                     if (!remoteDest.endsWith("/")) remoteDest += "/";
                     remoteDest += file.getName();
+                    final int curIdx = fileIdx;
+                    final long fileBytes = Math.max(1L, file.length());
+                    SftpProgressMonitor monitor = createTransferMonitor("Uploading", file.getName(), curIdx, totalFiles, fileBytes);
                     try {
-                        uploadChannel.put(file.getAbsolutePath(), remoteDest);
+                        uploadChannel.put(file.getAbsolutePath(), remoteDest, monitor);
                     } catch (Exception firstEx) {
+                        if (transferCancelled.get()) break;
                         // Retry once with a fresh SFTP channel if the pipe closed
                         if (uploadChannel != null && uploadChannel.isConnected()) {
                             try { uploadChannel.disconnect(); } catch (Exception ignored) {}
@@ -825,25 +856,74 @@ public class SshSessionPanel extends JPanel {
                         if (session != null && session.isConnected()) {
                             uploadChannel = (ChannelSftp) session.openChannel("sftp");
                             uploadChannel.connect(10000);
-                            uploadChannel.put(file.getAbsolutePath(), remoteDest);
+                            uploadChannel.put(file.getAbsolutePath(), remoteDest, monitor);
                         } else {
                             throw firstEx;
                         }
                     }
                 }
             } catch (Exception e) {
-                SwingUtilities.invokeLater(() -> JOptionPane.showMessageDialog(
-                        this,
-                        "Failed to upload file(s): " + e.getMessage(),
-                        "Upload Error",
-                        JOptionPane.ERROR_MESSAGE));
+                if (!transferCancelled.get()) {
+                    SwingUtilities.invokeLater(() -> JOptionPane.showMessageDialog(
+                            this,
+                            "Failed to upload file(s): " + e.getMessage(),
+                            "Upload Error",
+                            JOptionPane.ERROR_MESSAGE));
+                }
             } finally {
                 if (uploadChannel != null && uploadChannel.isConnected()) {
                     try { uploadChannel.disconnect(); } catch (Exception ignored) {}
                 }
+                SwingUtilities.invokeLater(() -> transferProgressPanel.setVisible(false));
             }
             loadDirectory(node, dirNode.fullPath);
         }).start();
+    }
+
+    private SftpProgressMonitor createTransferMonitor(String verb, String fileName, int fileIndex, int totalFiles, long fallbackTotal) {
+        return new SftpProgressMonitor() {
+            private long maxBytes = fallbackTotal;
+            private long transferred = 0L;
+            private long lastUiUpdate = 0L;
+
+            @Override
+            public void init(int op, String src, String dest, long max) {
+                if (max > 0) this.maxBytes = max;
+                this.transferred = 0L;
+                SwingUtilities.invokeLater(() -> {
+                    transferProgressBar.setValue(0);
+                    transferProgressBar.setString("0%");
+                    String prefix = totalFiles > 1 ? String.format("%s (%d/%d): ", verb, fileIndex, totalFiles) : verb + " ";
+                    transferStatusLabel.setText(prefix + fileName);
+                    transferProgressPanel.setVisible(true);
+                });
+            }
+
+            @Override
+            public boolean count(long count) {
+                if (transferCancelled.get()) return false;
+                transferred += count;
+                long now = System.currentTimeMillis();
+                if (now - lastUiUpdate >= 80 || transferred >= maxBytes) {
+                    lastUiUpdate = now;
+                    int pct = maxBytes > 0 ? (int) Math.min(100, (transferred * 100L) / maxBytes) : 0;
+                    String sizeInfo = String.format("%.1f / %.1f MB", transferred / (1024.0 * 1024.0), maxBytes / (1024.0 * 1024.0));
+                    SwingUtilities.invokeLater(() -> {
+                        transferProgressBar.setValue(pct);
+                        transferProgressBar.setString(pct + "% (" + sizeInfo + ")");
+                    });
+                }
+                return true;
+            }
+
+            @Override
+            public void end() {
+                SwingUtilities.invokeLater(() -> {
+                    transferProgressBar.setValue(100);
+                    transferProgressBar.setString("100%");
+                });
+            }
+        };
     }
 
     private void downloadFile(SftpFileNode fileNode) {
@@ -852,19 +932,26 @@ public class SshSessionPanel extends JPanel {
         chooser.setSelectedFile(new File(fileNode.name));
         if (chooser.showSaveDialog(this) == JFileChooser.APPROVE_OPTION) {
             File dest = chooser.getSelectedFile();
+            transferCancelled.set(false);
             new Thread(() -> {
                 ChannelSftp dlChannel = null;
                 try {
                     dlChannel = (ChannelSftp) session.openChannel("sftp");
                     dlChannel.connect(10000);
-                    dlChannel.get(fileNode.fullPath, dest.getAbsolutePath());
-                    SwingUtilities.invokeLater(() -> JOptionPane.showMessageDialog(this, "Downloaded " + fileNode.name));
+                    SftpProgressMonitor monitor = createTransferMonitor("Downloading", fileNode.name, 1, 1, 1L);
+                    dlChannel.get(fileNode.fullPath, dest.getAbsolutePath(), monitor);
+                    if (!transferCancelled.get()) {
+                        SwingUtilities.invokeLater(() -> JOptionPane.showMessageDialog(this, "Downloaded " + fileNode.name));
+                    }
                 } catch (Exception e) {
-                    SwingUtilities.invokeLater(() -> JOptionPane.showMessageDialog(this, "Failed to download: " + e.getMessage()));
+                    if (!transferCancelled.get()) {
+                        SwingUtilities.invokeLater(() -> JOptionPane.showMessageDialog(this, "Failed to download: " + e.getMessage()));
+                    }
                 } finally {
                     if (dlChannel != null && dlChannel.isConnected()) {
                         try { dlChannel.disconnect(); } catch (Exception ignored) {}
                     }
+                    SwingUtilities.invokeLater(() -> transferProgressPanel.setVisible(false));
                 }
             }).start();
         }

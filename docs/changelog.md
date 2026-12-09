@@ -1,8 +1,16 @@
 # SchemaSync Changelog & Version History
 
-**Current Version:** 2.4.35  
+**Current Version:** 2.4.36  
 **Author:** NSENGIYUMVA Christophe  
 *Copyright © 2026 NSENGIYUMVA Christophe. All rights reserved.*
+
+---
+
+## [v2.4.36] - 2026-12-09
+### SFTP Upload and Download Progress Bar
+
+#### SSH / SFTP File Manager
+- **Transfer Progress Bar:** Added a live progress bar at the bottom of the SSH file browser showing the active file name, percentage (0%-100%), transferred vs. total MB, and a cancel button to abort uploads or downloads mid-transfer.
 
 ---
 
