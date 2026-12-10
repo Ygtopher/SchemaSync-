@@ -2750,6 +2750,10 @@ public class DatabaseManager {
     }
 
     public void executeCascadeUpdatePlan(CascadeUpdatePlan plan) throws SQLException {
+        executeCascadeUpdatePlan(plan, false);
+    }
+
+    public void executeCascadeUpdatePlan(CascadeUpdatePlan plan, boolean bypassForeignKeys) throws SQLException {
         if (connection == null) throw new SQLException("Not connected to a database.");
         boolean origAutoCommit = connection.getAutoCommit();
         connection.setAutoCommit(false);
@@ -2759,6 +2763,9 @@ public class DatabaseManager {
             stmt = connection.createStatement();
             if (isPostgres()) {
                 try { stmt.execute("SET CONSTRAINTS ALL DEFERRED;"); } catch (Exception ignored) {}
+                if (bypassForeignKeys) {
+                    stmt.execute("SET LOCAL session_replication_role = 'replica';");
+                }
             } else if (isMySQL()) {
                 try { stmt.execute("SET FOREIGN_KEY_CHECKS = 0;"); } catch (Exception ignored) {}
             } else if (isSQLite()) {

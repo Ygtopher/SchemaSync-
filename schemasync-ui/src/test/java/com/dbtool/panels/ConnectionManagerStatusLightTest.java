@@ -93,29 +93,31 @@ public class ConnectionManagerStatusLightTest {
     }
 
     @Test
-    void testStatusFilteringInSearch() {
-        ConnectionManagerDialog dialog = new ConnectionManagerDialog(null, dbManager);
+    void testStatusFilteringInSearch() throws Exception {
+        javax.swing.SwingUtilities.invokeAndWait(() -> {
+            ConnectionManagerDialog dialog = new ConnectionManagerDialog(null, dbManager);
 
-        // Set status in status map manually to test filtering
-        dialog.getStatusMap().put(pUnreachable, new StatusInfo(ConnectionStatus.OFFLINE, "Connection timed out", 1500));
-        dialog.getStatusMap().put(pLocalFile, new StatusInfo(ConnectionStatus.ONLINE, "Connected", 10));
+            // Set status in status map manually to test filtering
+            dialog.getStatusMap().put(pUnreachable, new StatusInfo(ConnectionStatus.OFFLINE, "Connection timed out", 1500));
+            dialog.getStatusMap().put(pLocalFile, new StatusInfo(ConnectionStatus.ONLINE, "Connected", 10));
 
-        // Filter by "online"
-        dialog.setSearchQuery("online");
-        DefaultListModel<String> model = dialog.getProfileListModel();
-        assertTrue(model.contains(pLocalFile));
-        assertFalse(model.contains(pUnreachable));
+            // Filter by "online"
+            dialog.setSearchQuery("online");
+            DefaultListModel<String> model = dialog.getProfileListModel();
+            assertTrue(model.contains(pLocalFile));
+            assertFalse(model.contains(pUnreachable));
 
-        // Filter by "offline"
-        dialog.setSearchQuery("offline");
-        assertTrue(model.contains(pUnreachable));
-        assertFalse(model.contains(pLocalFile));
+            // Filter by "offline"
+            dialog.setSearchQuery("offline");
+            assertTrue(model.contains(pUnreachable));
+            assertFalse(model.contains(pLocalFile));
 
-        // Reset filter
-        dialog.setSearchQuery("");
-        assertTrue(model.contains(pLocalFile));
-        assertTrue(model.contains(pUnreachable));
+            // Reset filter
+            dialog.setSearchQuery("");
+            assertTrue(model.contains(pLocalFile));
+            assertTrue(model.contains(pUnreachable));
 
-        dialog.dispose();
+            dialog.dispose();
+        });
     }
 }

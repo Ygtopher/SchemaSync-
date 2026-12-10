@@ -1,8 +1,17 @@
 # SchemaSync Changelog & Version History
 
-**Current Version:** 2.4.38  
+**Current Version:** 2.4.39  
 **Author:** NSENGIYUMVA Christophe  
 *Copyright © 2026 NSENGIYUMVA Christophe. All rights reserved.*
+
+---
+
+## [v2.4.39] - 2026-12-10
+
+### Fixed
+- **Cascade Update Foreign Key Constraint Handling:** Fixed foreign key violation errors (`SQLState 23503`) during Cascade Update when setting a column to a value not present in its parent table. When a foreign key constraint fails, the dialog now offers two recovery options:
+  - **Pick Valid Value from Parent Table:** Opens a modal picker listing existing parent table rows so you can select a valid key, populate the new value field, and re-analyze automatically.
+  - **Force Update (Bypass FK):** Re-runs the cascade update using PostgreSQL `SET LOCAL session_replication_role = 'replica'` inside the transaction when an override is explicitly desired.
 
 ---
 

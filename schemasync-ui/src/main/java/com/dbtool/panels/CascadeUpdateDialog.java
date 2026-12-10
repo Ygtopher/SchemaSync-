@@ -1049,9 +1049,144 @@ public class CascadeUpdateDialog extends JDialog {
             dispose();
         } catch (Exception ex) {
             setCursor(Cursor.getDefaultCursor());
-            JOptionPane.showMessageDialog(this,
-                    "Cascade update failed and was safely rolled back:\n\n" + ex.getMessage(),
-                    "Execution Error", JOptionPane.ERROR_MESSAGE);
+            if (isForeignKeyViolation(ex)) {
+                handleForeignKeyViolation(ex);
+            } else {
+                JOptionPane.showMessageDialog(this,
+                        "Cascade update failed and was safely rolled back:\n\n" + ex.getMessage(),
+                        "Execution Error", JOptionPane.ERROR_MESSAGE);
+            }
+        }
+    }
+
+    private static boolean isForeignKeyViolation(Throwable ex) {
+        if (ex == null) return false;
+        if (ex instanceof java.sql.SQLException) {
+            String state = ((java.sql.SQLException) ex).getSQLState();
+            if ("23503".equals(state)) return true;
+        }
+        String msg = ex.getMessage();
+        if (msg == null) return false;
+        String lower = msg.toLowerCase();
+        return lower.contains("foreign key")
+                || lower.contains("clé étrangère")
+                || lower.contains("n'est pas présente")
+                || lower.contains("fkey");
+    }
+
+    private void handleForeignKeyViolation(Exception ex) {
+        String rootTable = plan != null ? plan.rootTable : tableCombo.getSelectedText();
+        String primaryCol = columnCombo.getSelectedText();
+
+        String parentTable = null;
+        String parentCol = null;
+        if (dbManager != null && dbManager.connection != null && rootTable != null && !rootTable.isEmpty()) {
+            try {
+                String cleanTable = rootTable.contains(".") ? rootTable.substring(rootTable.indexOf('.') + 1) : rootTable;
+                try (java.sql.ResultSet rs = dbManager.connection.getMetaData().getImportedKeys(null, null, cleanTable)) {
+                    while (rs.next()) {
+                        String fkCol = rs.getString("FKCOLUMN_NAME");
+                        if (primaryCol != null && primaryCol.equalsIgnoreCase(fkCol)) {
+                            parentTable = rs.getString("PKTABLE_NAME");
+                            parentCol = rs.getString("PKCOLUMN_NAME");
+                            break;
+                        }
+                    }
+                }
+            } catch (Exception ignored) {}
+        }
+
+        List<String> options = new ArrayList<>();
+        if (parentTable != null && parentCol != null) {
+            options.add("Pick Valid Value from " + parentTable);
+        }
+        if (dbManager != null && dbManager.isPostgres()) {
+            options.add("Force Update (Bypass FK)");
+        }
+        options.add("Cancel");
+
+        String hint = (parentTable != null && parentCol != null)
+                ? "\n\nColumn '" + primaryCol + "' references '" + parentTable + "." + parentCol + "'.\n" +
+                  "You can pick an existing valid value from '" + parentTable + "' or force the update (requires superuser)."
+                : "";
+
+        int choice = JOptionPane.showOptionDialog(
+                this,
+                "Cascade update failed due to a Foreign Key constraint and was safely rolled back:\n\n" +
+                        ex.getMessage() + hint,
+                "Foreign Key Constraint Violation",
+                JOptionPane.DEFAULT_OPTION,
+                JOptionPane.ERROR_MESSAGE,
+                null,
+                options.toArray(new String[0]),
+                options.get(0)
+        );
+        if (choice < 0 || choice >= options.size()) return;
+        String chosen = options.get(choice);
+
+        if (parentTable != null && chosen.startsWith("Pick Valid Value from ")) {
+            promptValidParentValue(parentTable, parentCol);
+        } else if ("Force Update (Bypass FK)".equals(chosen)) {
+            setCursor(Cursor.getPredefinedCursor(Cursor.WAIT_CURSOR));
+            try {
+                dbManager.executeCascadeUpdatePlan(plan, true);
+                setCursor(Cursor.getDefaultCursor());
+                JOptionPane.showMessageDialog(this,
+                        "Cascade update completed successfully (with FK bypass)!\n" +
+                                plan.totalRows + " record(s) updated.",
+                        "Success", JOptionPane.INFORMATION_MESSAGE);
+                if (onSuccessCallback != null) onSuccessCallback.run();
+                dispose();
+            } catch (Exception bypassEx) {
+                setCursor(Cursor.getDefaultCursor());
+                JOptionPane.showMessageDialog(this,
+                        "Force update failed (PostgreSQL requires superuser/replication role to bypass FK triggers):\n\n" +
+                                bypassEx.getMessage(),
+                        "Execution Error", JOptionPane.ERROR_MESSAGE);
+            }
+        }
+    }
+
+    private void promptValidParentValue(String parentTable, String parentCol) {
+        if (dbManager == null || dbManager.connection == null) return;
+        try (java.sql.Statement st = dbManager.connection.createStatement();
+             java.sql.ResultSet rs = st.executeQuery("SELECT * FROM " + parentTable + " LIMIT 200")) {
+            java.sql.ResultSetMetaData meta = rs.getMetaData();
+            int cols = meta.getColumnCount();
+            String[] headers = new String[cols];
+            int targetColIdx = 0;
+            for (int i = 0; i < cols; i++) {
+                headers[i] = meta.getColumnName(i + 1);
+                if (headers[i].equalsIgnoreCase(parentCol)) targetColIdx = i;
+            }
+            DefaultTableModel model = new DefaultTableModel(headers, 0) {
+                @Override public boolean isCellEditable(int r, int c) { return false; }
+            };
+            while (rs.next()) {
+                Object[] row = new Object[cols];
+                for (int i = 0; i < cols; i++) row[i] = rs.getObject(i + 1);
+                model.addRow(row);
+            }
+            if (model.getRowCount() == 0) {
+                JOptionPane.showMessageDialog(this, "Parent table '" + parentTable + "' has no rows.", "Empty Parent Table", JOptionPane.INFORMATION_MESSAGE);
+                return;
+            }
+            JTable tbl = new JTable(model);
+            tbl.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
+            tbl.setRowSelectionInterval(0, 0);
+            tbl.setAutoResizeMode(JTable.AUTO_RESIZE_OFF);
+            JScrollPane sp = new JScrollPane(tbl);
+            sp.setPreferredSize(new Dimension(620, 280));
+            int ok = JOptionPane.showConfirmDialog(this, sp, "Select Valid Row from " + parentTable + " (" + parentCol + ")",
+                    JOptionPane.OK_CANCEL_OPTION, JOptionPane.PLAIN_MESSAGE);
+            if (ok == JOptionPane.OK_OPTION && tbl.getSelectedRow() >= 0) {
+                Object val = model.getValueAt(tbl.getSelectedRow(), targetColIdx);
+                newValField.setText(val != null ? val.toString() : "");
+                executeAnalysisAndBuildPlan();
+            }
+        } catch (Exception ex) {
+            JOptionPane.showMessageDialog(this, "Failed to load parent table '" + parentTable + "': " + ex.getMessage(),
+                    "Lookup Error", JOptionPane.ERROR_MESSAGE);
         }
     }
 }
