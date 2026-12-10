@@ -32,7 +32,7 @@ import com.dbtool.session.SessionManager;
 import com.dbtool.ui.components.SessionTabBar;
 
 public class Main extends JFrame {
-    public static final String APP_VERSION = "2.4.39";
+    public static final String APP_VERSION = "2.4.40";
     private JTabbedPane tabbedPane;
     private com.dbtool.panels.MultiTabContainer<BrowseTab> browseTabContainer;
     private com.dbtool.panels.MultiTabContainer<VisualJoinTab> joinTabContainer;
@@ -3614,7 +3614,9 @@ public class Main extends JFrame {
         public SearchableComboBox tableDropdown = new SearchableComboBox();
         public SearchableComboBox columnDropdown = new SearchableComboBox();
         JComboBox<String> operatorDropdown = new JComboBox<>(new String[]{"=", "!=", ">", "<", ">=", "<=", "LIKE", "ILIKE", "IN", "NOT IN", "BETWEEN", "IS NULL", "IS NOT NULL"});
-        JTextField valueField = new JTextField(15);
+        public com.dbtool.ui.components.DatePickerField valueField = new com.dbtool.ui.components.DatePickerField();
+        final JLabel betweenAndLabel = new JLabel("AND");
+        public com.dbtool.ui.components.DatePickerField valueField2 = new com.dbtool.ui.components.DatePickerField();
 
         // IN / NOT IN enhanced controls
         JComboBox<String> inTypeDropdown = new JComboBox<>(new String[]{"Distinct Values", "Subquery (SELECT)", "Manual Values"});
@@ -3696,7 +3698,15 @@ public class Main extends JFrame {
             com.dbtool.ui.components.ClauseBadgeFactory.setFixedColumnWidth(
                 valueField, com.dbtool.ui.components.ClauseBadgeFactory.VALUE_WIDTH
             );
-            valueField.putClientProperty("JTextField.placeholderText", "Enter value...");
+            valueField.setPlaceholder("Enter value...");
+            betweenAndLabel.setFont(betweenAndLabel.getFont().deriveFont(Font.BOLD, 11f));
+            betweenAndLabel.setBorder(BorderFactory.createEmptyBorder(0, 4, 0, 4));
+            betweenAndLabel.setVisible(false);
+            com.dbtool.ui.components.ClauseBadgeFactory.setFixedColumnWidth(
+                valueField2, com.dbtool.ui.components.ClauseBadgeFactory.VALUE_WIDTH
+            );
+            valueField2.setPlaceholder("To...");
+            valueField2.setVisible(false);
             inValuesDropdown.setPreferredSize(new Dimension(140, 26));
             inSubTableDropdown.setPreferredSize(new Dimension(130, 26));
             inSubColDropdown.setPreferredSize(new Dimension(130, 26));
@@ -3710,12 +3720,14 @@ public class Main extends JFrame {
                             Object currentCol = columnDropdown.getSelectedItem();
                             columnDropdown.setAllItems(cols);
                             if (currentCol != null && cols.contains(currentCol)) columnDropdown.setSelectedItem(currentCol);
+                            refreshDateMode();
                         });
                     }).start();
                 }
             });
 
             columnDropdown.addActionListener(e -> {
+                refreshDateMode();
                 String op = (String) operatorDropdown.getSelectedItem();
                 if (op != null && (op.equalsIgnoreCase("IN") || op.equalsIgnoreCase("NOT IN"))) {
                     loadDistinctValues();
@@ -3790,18 +3802,25 @@ public class Main extends JFrame {
                 String op = (String) operatorDropdown.getSelectedItem();
                 boolean isNullOp = op != null && op.contains("NULL");
                 boolean isInOp = op != null && (op.equalsIgnoreCase("IN") || op.equalsIgnoreCase("NOT IN"));
+                boolean isBetweenOp = op != null && op.equalsIgnoreCase("BETWEEN");
 
                 valueField.setEnabled(!isNullOp);
+                valueField2.setEnabled(!isNullOp && isBetweenOp);
+                betweenAndLabel.setVisible(isBetweenOp);
+                valueField2.setVisible(isBetweenOp);
                 inTypeDropdown.setVisible(isInOp);
                 inControlsPanel.setVisible(isInOp);
 
                 if (isInOp) {
+                    valueField.setPlaceholder("Enter value...");
                     updateInControlsLayout();
                     loadDistinctValues();
                     fetchTablesFromDb();
                 } else {
                     valueField.setVisible(true);
                     valueField.setToolTipText(null);
+                    valueField.setPlaceholder(isBetweenOp ? "From..." : "Enter value...");
+                    valueField2.setPlaceholder("To...");
                 }
                 revalidate();
                 repaint();
@@ -3810,6 +3829,8 @@ public class Main extends JFrame {
             add(inTypeDropdown);
             add(inControlsPanel);
             add(valueField);
+            add(betweenAndLabel);
+            add(valueField2);
 
             JButton removeBtn = com.dbtool.ui.components.ClauseBadgeFactory.createRemoveButton("Remove WHERE condition");
             removeBtn.addActionListener(e -> {
@@ -4771,8 +4792,15 @@ public class Main extends JFrame {
             }
 
             if (op.equalsIgnoreCase("BETWEEN")) {
-                String val = valueField.getText().trim();
-                sb.append(val).append(" ");
+                String v1 = valueField.getText().trim();
+                String v2 = valueField2.getText().trim();
+                if (v1.isEmpty() && v2.isEmpty()) return "";
+                if (!v2.isEmpty()) {
+                    if (v1.isEmpty()) return "";
+                    sb.append(formatSingleValue(v1)).append(" AND ").append(formatSingleValue(v2)).append(" ");
+                } else {
+                    sb.append(v1).append(" ");
+                }
                 return sb.toString();
             }
 
@@ -4793,6 +4821,24 @@ public class Main extends JFrame {
             fetchTablesFromDb();
         }
 
+        public void refreshDateMode() {
+            String tbl = (String) tableDropdown.getSelectedItem();
+            String col = (String) columnDropdown.getSelectedItem();
+            if (tbl == null || col == null || dbManager == null || dbManager.connection == null) {
+                applyDateMode(false);
+                return;
+            }
+            new Thread(() -> {
+                boolean isDate = dbManager.isDateColumn(tbl, col);
+                SwingUtilities.invokeLater(() -> applyDateMode(isDate));
+            }).start();
+        }
+
+        public void applyDateMode(boolean isDate) {
+            valueField.setDateMode(isDate);
+            valueField2.setDateMode(isDate);
+        }
+
         public VisualJoinState.WhereState captureWhereState() {
             VisualJoinState.WhereState ws = new VisualJoinState.WhereState();
             ws.logic = (String) logicDropdown.getSelectedItem();
@@ -4800,6 +4846,7 @@ public class Main extends JFrame {
             ws.column = (String) columnDropdown.getSelectedItem();
             ws.operator = (String) operatorDropdown.getSelectedItem();
             ws.value = valueField.getText();
+            ws.value2 = valueField2.getText();
 
             ws.inType = (String) inTypeDropdown.getSelectedItem();
             ws.subTable = (String) inSubTableDropdown.getSelectedItem();
@@ -4834,6 +4881,8 @@ public class Main extends JFrame {
             if (ws.column != null) columnDropdown.setSelectedItem(ws.column);
             if (ws.operator != null) operatorDropdown.setSelectedItem(ws.operator);
             if (ws.value != null) valueField.setText(ws.value);
+            if (ws.value2 != null) valueField2.setText(ws.value2);
+            refreshDateMode();
 
             if (ws.inType != null) inTypeDropdown.setSelectedItem(ws.inType);
             if (ws.subTable != null) inSubTableDropdown.setSelectedItem(ws.subTable);

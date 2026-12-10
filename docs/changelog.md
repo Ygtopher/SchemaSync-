@@ -1,8 +1,16 @@
 # SchemaSync Changelog & Version History
 
-**Current Version:** 2.4.39  
+**Current Version:** 2.4.40  
 **Author:** NSENGIYUMVA Christophe  
 *Copyright © 2026 NSENGIYUMVA Christophe. All rights reserved.*
+
+---
+
+## [v2.4.40] - 2026-12-10
+
+### Added & Improved
+- **Two-Field BETWEEN Filter:** Selecting `BETWEEN` in Browse & Search or Visual Join Builder WHERE clauses now displays two separate input fields (`From` and `To` separated by `AND`) instead of a single text box, and automatically formats numeric, date, and string bounds when generating SQL.
+- **Automatic Calendar Date Picker for Date Columns:** Selecting a `DATE`, `DATETIME`, or `TIMESTAMP` column in a WHERE clause automatically converts the value field(s) into date fields with an inline calendar popup (including month/year navigation, Today, and Clear shortcuts).
 
 ---
 

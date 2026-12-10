@@ -2976,5 +2976,29 @@ public class DatabaseManager {
             pstmt.setObject(paramIdx, coerced);
         }
     }
+
+    /**
+     * Checks whether a column in the given table has a date or timestamp type.
+     */
+    public boolean isDateColumn(String tableName, String columnName) {
+        if (tableName == null || columnName == null || connection == null) return false;
+        Map<String, ColumnDefinition> defs = getColumnDefinitionMap(tableName);
+        ColumnDefinition cd = defs.get(columnName.toLowerCase());
+        return cd != null && isDateType(cd.dataType, cd.typeName);
+    }
+
+    /**
+     * Returns true when the JDBC SQL type or database type name represents a date/timestamp value.
+     */
+    public static boolean isDateType(int sqlType, String typeName) {
+        if (sqlType == Types.DATE || sqlType == Types.TIMESTAMP || sqlType == Types.TIMESTAMP_WITH_TIMEZONE) {
+            return true;
+        }
+        if (typeName != null) {
+            String tn = typeName.toLowerCase(java.util.Locale.ROOT).trim();
+            return tn.contains("date") || tn.contains("timestamp");
+        }
+        return false;
+    }
 }
 

@@ -37,6 +37,7 @@ public class VisualJoinState {
         public String column;
         public String operator;
         public String value;
+        public String value2;
 
         // Subquery extensions
         public String inType;
