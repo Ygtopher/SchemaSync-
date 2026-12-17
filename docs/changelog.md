@@ -1,8 +1,16 @@
 # SchemaSync Changelog & Version History
 
-**Current Version:** 2.4.40  
+**Current Version:** 2.4.41  
 **Author:** NSENGIYUMVA Christophe  
 *Copyright © 2026 NSENGIYUMVA Christophe. All rights reserved.*
+
+---
+
+## [v2.4.41] - 2026-12-17
+
+### Added & Fixed
+- **Visual Join Builder Table & Column Aliases:** Added optional `AS [alias]` fields on Base Table and JOIN clauses so self-joins (joining the same table multiple times, e.g., `adsys_niveau_agence` as `a` and `g`) work cleanly without duplicate table errors. When a table is joined multiple times without explicit aliases, unique aliases are auto-assigned.
+- **Visual Join Project Compatibility:** Added `@JsonIgnoreProperties(ignoreUnknown = true)` to `VisualJoinState`, `JoinState`, and `JoinConditionState`, and added support for `AS` column aliases in `SELECT` and alias resolution in `ON`, `WHERE`, and `ORDER BY` clauses.
 
 ---
 

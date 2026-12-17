@@ -17,6 +17,7 @@ import java.util.*;
 import java.util.List;
     public class VisualJoinTabPanel extends JPanel {
     private Main.SearchableComboBox baseTableDropdown = new Main.SearchableComboBox();
+    private JTextField baseTableAliasField = new JTextField(6);
     private JPanel implicitTablesContainer = new JPanel();
         private java.util.List<ImplicitTablePanel> implicitTablePanels = new java.util.ArrayList<>();
         private JPanel joinsContainer = new JPanel();
@@ -66,6 +67,11 @@ import java.util.List;
             });
             baseTableDropdown.setPreferredSize(new Dimension(200, 26));
             tbBase.add(baseTableDropdown);
+            baseTableAliasField.putClientProperty("JTextField.placeholderText", "alias");
+            baseTableAliasField.setToolTipText("Optional table alias (e.g. gui)");
+            baseTableAliasField.setPreferredSize(new Dimension(75, 26));
+            tbBase.add(new JLabel(" AS "));
+            tbBase.add(baseTableAliasField);
 
             JButton runJoinTopBtn = new JButton("▶ Run Query");
             runJoinTopBtn.setFont(com.dbtool.util.ThemeManager.getUiFont(Font.BOLD, 12));
@@ -902,6 +908,7 @@ import java.util.List;
 
     private void addJoinOrderByRow() {
             Main.OrderByPanel op = mainFrame.new OrderByPanel(true, joinOrderByPanels, joinOrderByContainer);
+            op.tableNameResolver = this::resolveRealTableName;
             joinOrderByPanels.add(op);
             joinOrderByContainer.add(op);
             joinOrderByContainer.revalidate();
@@ -919,6 +926,7 @@ import java.util.List;
     private void addWhereRow() {
             boolean isFirst = wherePanels.isEmpty();
             Main.WherePanel wp = mainFrame.new WherePanel(isFirst, wherePanels, whereContainer);
+            wp.tableNameResolver = this::resolveRealTableName;
             wp.fetchTablesFromDb();
             wherePanels.add(wp);
             whereContainer.add(wp);
@@ -927,26 +935,95 @@ import java.util.List;
             updateWhereDropdowns();
         }
 
+    public String getEffectiveBaseAlias() {
+            String baseTable = (String) baseTableDropdown.getSelectedItem();
+            String alias = baseTableAliasField.getText() != null ? baseTableAliasField.getText().trim() : "";
+            return !alias.isEmpty() ? alias : baseTable;
+        }
+
+    public List<String> getEffectiveJoinAliases() {
+            Map<String, Integer> tableOccurrences = new HashMap<>();
+            String baseTable = (String) baseTableDropdown.getSelectedItem();
+            if (baseTable != null && !baseTable.isEmpty()) {
+                tableOccurrences.merge(baseTable, 1, Integer::sum);
+            }
+            for (ImplicitTablePanel itp : implicitTablePanels) {
+                String t = (String) itp.tableDropdown.getSelectedItem();
+                if (t != null && !t.isEmpty()) tableOccurrences.merge(t, 1, Integer::sum);
+            }
+            for (JoinPanel jp : joinPanels) {
+                String t = (String) jp.joinTableDropdown.getSelectedItem();
+                if (t != null && !t.isEmpty()) tableOccurrences.merge(t, 1, Integer::sum);
+            }
+
+            Map<String, Integer> runningIdx = new HashMap<>();
+            if (baseTable != null && !baseTable.isEmpty()) runningIdx.put(baseTable, 1);
+            List<String> aliases = new ArrayList<>();
+            for (JoinPanel jp : joinPanels) {
+                String t = (String) jp.joinTableDropdown.getSelectedItem();
+                String explicit = jp.aliasField.getText() != null ? jp.aliasField.getText().trim() : "";
+                if (!explicit.isEmpty()) {
+                    aliases.add(explicit);
+                } else if (t != null && !t.isEmpty() && tableOccurrences.getOrDefault(t, 0) > 1) {
+                    int idx = runningIdx.merge(t, 1, Integer::sum);
+                    aliases.add(t + "_" + idx);
+                } else {
+                    aliases.add(t != null ? t : "");
+                }
+            }
+            return aliases;
+        }
+
+    public String getEffectiveJoinAlias(JoinPanel target) {
+            List<String> aliases = getEffectiveJoinAliases();
+            int idx = joinPanels.indexOf(target);
+            if (idx >= 0 && idx < aliases.size()) return aliases.get(idx);
+            String t = (String) target.joinTableDropdown.getSelectedItem();
+            String explicit = target.aliasField.getText() != null ? target.aliasField.getText().trim() : "";
+            return !explicit.isEmpty() ? explicit : (t != null ? t : "");
+        }
+
+    public String resolveRealTableName(String tableOrAlias) {
+            if (tableOrAlias == null) return null;
+            String baseTable = (String) baseTableDropdown.getSelectedItem();
+            String baseAlias = getEffectiveBaseAlias();
+            if (baseTable != null && (tableOrAlias.equals(baseAlias) || tableOrAlias.equals(baseTable))) {
+                return baseTable;
+            }
+            List<String> aliases = getEffectiveJoinAliases();
+            for (int i = 0; i < joinPanels.size(); i++) {
+                JoinPanel jp = joinPanels.get(i);
+                String t = (String) jp.joinTableDropdown.getSelectedItem();
+                String alias = i < aliases.size() ? aliases.get(i) : t;
+                if (t != null && (tableOrAlias.equals(alias) || tableOrAlias.equals(t))) {
+                    return t;
+                }
+            }
+            return tableOrAlias;
+        }
+
     private List<String> getAllJoinTables() {
             List<String> tables = new ArrayList<>();
-            String baseTable = (String) baseTableDropdown.getSelectedItem();
-            if (baseTable != null && !baseTable.isEmpty()) tables.add(baseTable);
+            String baseAlias = getEffectiveBaseAlias();
+            if (baseAlias != null && !baseAlias.isEmpty()) tables.add(baseAlias);
             for (ImplicitTablePanel itp : implicitTablePanels) {
                 String t = (String) itp.tableDropdown.getSelectedItem();
                 if (t != null && !t.isEmpty() && !tables.contains(t)) tables.add(t);
             }
-            for (JoinPanel jp : joinPanels) {
-                String t = (String) jp.joinTableDropdown.getSelectedItem();
-                if (t != null && !t.isEmpty() && !tables.contains(t)) tables.add(t);
+            List<String> joinAliases = getEffectiveJoinAliases();
+            for (int i = 0; i < joinPanels.size(); i++) {
+                String alias = i < joinAliases.size() ? joinAliases.get(i) : (String) joinPanels.get(i).joinTableDropdown.getSelectedItem();
+                if (alias != null && !alias.isEmpty() && !tables.contains(alias)) tables.add(alias);
             }
             return tables;
         }
 
     private List<String> getAllJoinColumns() {
             List<String> allCols = new ArrayList<>();
-            for (String tbl : getAllJoinTables()) {
-                for (String col : mainFrame.getDbManager().getColumnNames(tbl)) {
-                    allCols.add(tbl + "." + col);
+            for (String tblOrAlias : getAllJoinTables()) {
+                String realTbl = resolveRealTableName(tblOrAlias);
+                for (String col : mainFrame.getDbManager().getColumnNames(realTbl)) {
+                    allCols.add(tblOrAlias + "." + col);
                 }
             }
             return allCols;
@@ -1010,16 +1087,20 @@ import java.util.List;
                 List<String> availableLeftTables = new ArrayList<>();
                 
                 String baseTable = (String) baseTableDropdown.getSelectedItem();
-                if (baseTable != null) {
-                    availableLeftTables.add(baseTable);
+                String baseAlias = getEffectiveBaseAlias();
+                if (baseAlias != null && !baseAlias.isEmpty()) {
+                    availableLeftTables.add(baseAlias);
                 }
                 for (ImplicitTablePanel itp : implicitTablePanels) {
                     String t = (String) itp.tableDropdown.getSelectedItem();
                     if (t != null && !t.isEmpty()) availableLeftTables.add(t);
                 }
+                List<String> joinAliases = getEffectiveJoinAliases();
     
-                for (JoinPanel jp : joinPanels) {
+                for (int jIdx = 0; jIdx < joinPanels.size(); jIdx++) {
+                    JoinPanel jp = joinPanels.get(jIdx);
                     String joinTable = (String) jp.joinTableDropdown.getSelectedItem();
+                    String joinAlias = jIdx < joinAliases.size() ? joinAliases.get(jIdx) : joinTable;
                     if (joinTable != null) {
                         List<String> rightCols = new ArrayList<>(mainFrame.getDbManager().getColumnNames(joinTable));
                         
@@ -1037,13 +1118,14 @@ import java.util.List;
                         
                         if (firstCp != null && (!hadSelection || firstCp.leftColDropdown.getSelectedItem() == null)) {
                             boolean found = false;
-                            for (String leftTable : availableLeftTables) {
-                                String[] match = mainFrame.getDbManager().getLearnedJoin(leftTable, joinTable);
-                                if (match == null) match = mainFrame.getDbManager().getForeignKeyMatch(leftTable, joinTable);
-                                if (match == null) match = mainFrame.getDbManager().getHeuristicMatch(leftTable, joinTable);
+                            for (String leftAlias : availableLeftTables) {
+                                String leftReal = resolveRealTableName(leftAlias);
+                                String[] match = mainFrame.getDbManager().getLearnedJoin(leftReal, joinTable);
+                                if (match == null) match = mainFrame.getDbManager().getForeignKeyMatch(leftReal, joinTable);
+                                if (match == null) match = mainFrame.getDbManager().getHeuristicMatch(leftReal, joinTable);
                                 if (match != null) {
                                     String leftMatch = match[0];
-                                    if (leftMatch.startsWith(leftTable + ".")) leftMatch = leftMatch.substring(leftTable.length() + 1);
+                                    if (leftMatch.startsWith(leftReal + ".")) leftMatch = leftMatch.substring(leftReal.length() + 1);
                                     
                                     String rightMatch = match[1];
                                     if (rightMatch.startsWith(joinTable + ".")) rightMatch = rightMatch.substring(joinTable.length() + 1);
@@ -1052,7 +1134,7 @@ import java.util.List;
                                     final String finalRightMatch = rightMatch;
                                     
                                     SwingUtilities.invokeLater(() -> {
-                                        firstCp.leftTableDropdown.setSelectedItem(leftTable);
+                                        firstCp.leftTableDropdown.setSelectedItem(leftAlias);
                                         firstCp.leftColDropdown.setSelectedItem(finalLeftMatch);
                                         firstCp.rightColDropdown.setSelectedItem(finalRightMatch);
                                     });
@@ -1067,7 +1149,7 @@ import java.util.List;
                             }
                         }
                         
-                        availableLeftTables.add(joinTable);
+                        if (joinAlias != null && !joinAlias.isEmpty()) availableLeftTables.add(joinAlias);
                     }
                 }
 
@@ -1082,17 +1164,7 @@ import java.util.List;
             }).start();
         }
     private void updateWhereDropdowns() {
-            List<String> availableTables = new ArrayList<>();
-            String baseTable = (String) baseTableDropdown.getSelectedItem();
-            if (baseTable != null) {
-                availableTables.add(baseTable);
-            }
-            for (JoinPanel jp : joinPanels) {
-                String joinTable = (String) jp.joinTableDropdown.getSelectedItem();
-                if (joinTable != null) {
-                    availableTables.add(joinTable);
-                }
-            }
+            List<String> availableTables = getAllJoinTables();
             
             for (Main.OrderByPanel op : joinOrderByPanels) {
                 op.updateTables(availableTables);
@@ -1105,6 +1177,8 @@ import java.util.List;
         public VisualJoinState captureJoinState() {
             VisualJoinState state = new VisualJoinState();
             state.baseTable = (String) baseTableDropdown.getSelectedItem();
+            String baseAlias = baseTableAliasField.getText() != null ? baseTableAliasField.getText().trim() : "";
+            state.baseTableAlias = baseAlias.isEmpty() ? null : baseAlias;
             state.distinct = joinDistinctCheckbox.isSelected();
             state.selectedColumns.addAll(joinSelectedColumns);
             state.limit = joinLimitField.getText();
@@ -1113,6 +1187,8 @@ import java.util.List;
                 VisualJoinState.JoinState js = new VisualJoinState.JoinState();
                 js.type = (String) jp.joinTypeDropdown.getSelectedItem();
                 js.table = (String) jp.joinTableDropdown.getSelectedItem();
+                String jAlias = jp.aliasField.getText() != null ? jp.aliasField.getText().trim() : "";
+                js.alias = jAlias.isEmpty() ? null : jAlias;
                 for (JoinConditionPanel cp : jp.conditionPanels) {
                     VisualJoinState.JoinConditionState cs = new VisualJoinState.JoinConditionState();
                     cs.operator = cp.operator;
@@ -1151,7 +1227,13 @@ import java.util.List;
             joinOrderByContainer.removeAll();
             joinSelectedColumns.clear();
             
-            baseTableDropdown.setSelectedItem(state.baseTable);
+            suppressBaseTableReset = true;
+            try {
+                baseTableDropdown.setSelectedItem(state.baseTable);
+                baseTableAliasField.setText(state.baseTableAlias != null ? state.baseTableAlias : "");
+            } finally {
+                suppressBaseTableReset = false;
+            }
             joinDistinctCheckbox.setSelected(state.distinct);
             joinLimitField.setText(state.limit != null ? state.limit : "");
             
@@ -1159,6 +1241,7 @@ import java.util.List;
                 addJoinRow();
                 JoinPanel jp = joinPanels.get(joinPanels.size() - 1);
                 jp.joinTypeDropdown.setSelectedItem(js.type);
+                jp.aliasField.setText(js.alias != null ? js.alias : "");
                 jp.joinTableDropdown.setSelectedItem(js.table);
                 
                 jp.conditionPanels.clear();
@@ -1234,7 +1317,7 @@ import java.util.List;
                 Set<String> added = new HashSet<>();
                 if (!joinSelectedColumns.isEmpty()) {
                     for (String c : new LinkedHashSet<>(joinSelectedColumns)) {
-                        String q = mainFrame.getDbManager().quoteColumnName(c);
+                        String q = formatSelectColumnExpr(c);
                         if (added.add(q)) combined.add(q);
                     }
                 }
@@ -1247,7 +1330,7 @@ import java.util.List;
                 Set<String> uniqueCols = new LinkedHashSet<>(joinSelectedColumns);
                 int i = 0;
                 for (String c : uniqueCols) {
-                    sb.append(mainFrame.getDbManager().quoteColumnName(c));
+                    sb.append(formatSelectColumnExpr(c));
                     if (++i < uniqueCols.size()) sb.append(", ");
                 }
                 cols = sb.toString();
@@ -1263,8 +1346,13 @@ import java.util.List;
                 sampleStr = " TABLESAMPLE " + sampleChoice;
             }
 
+            String baseAlias = getEffectiveBaseAlias();
             StringBuilder sql = new StringBuilder();
-            sql.append("SELECT ").append(distinctStr).append(cols).append(" FROM ").append(mainFrame.getDbManager().quoteTableName(baseTable)).append(sampleStr);
+            sql.append("SELECT ").append(distinctStr).append(cols).append(" FROM ").append(mainFrame.getDbManager().quoteTableName(baseTable));
+            if (baseAlias != null && !baseAlias.equals(baseTable)) {
+                sql.append(" ").append(mainFrame.getDbManager().quoteTableName(baseAlias));
+            }
+            sql.append(sampleStr);
             
             for (ImplicitTablePanel itp : implicitTablePanels) {
                 String t = (String) itp.tableDropdown.getSelectedItem();
@@ -1274,13 +1362,20 @@ import java.util.List;
             }
             sql.append(" ");
     
-            for (JoinPanel jp : joinPanels) {
+            List<String> joinAliases = getEffectiveJoinAliases();
+            for (int jIdx = 0; jIdx < joinPanels.size(); jIdx++) {
+                JoinPanel jp = joinPanels.get(jIdx);
                 String type = (String) jp.joinTypeDropdown.getSelectedItem();
                 String table = (String) jp.joinTableDropdown.getSelectedItem();
+                String joinAlias = jIdx < joinAliases.size() ? joinAliases.get(jIdx) : table;
                 
                 if (table == null || table.isEmpty()) continue;
                 
-                sql.append(" ").append(type).append(" ").append(mainFrame.getDbManager().quoteTableName(table)).append(" ");
+                sql.append(" ").append(type).append(" ").append(mainFrame.getDbManager().quoteTableName(table));
+                if (joinAlias != null && !joinAlias.equals(table)) {
+                    sql.append(" ").append(mainFrame.getDbManager().quoteTableName(joinAlias));
+                }
+                sql.append(" ");
                 
                 for (int i = 0; i < jp.conditionPanels.size(); i++) {
                     JoinConditionPanel cp = jp.conditionPanels.get(i);
@@ -1290,7 +1385,8 @@ import java.util.List;
                     
                     if (leftTable != null && leftCol != null && rightCol != null) {
                         String leftFormatted = mainFrame.getDbManager().quoteColumnName(leftTable + "." + leftCol);
-                        String rightFormatted = mainFrame.getDbManager().quoteColumnName(table + "." + rightCol);
+                        String rightTarget = (joinAlias != null && !joinAlias.isEmpty()) ? joinAlias : table;
+                        String rightFormatted = mainFrame.getDbManager().quoteColumnName(rightTarget + "." + rightCol);
                         
                         sql.append(cp.operator).append(" ").append(leftFormatted).append(" = ").append(rightFormatted).append(" ");
                     }
@@ -1419,8 +1515,9 @@ import java.util.List;
                 leftTableDropdown.addActionListener(e -> {
                     String t = (String) leftTableDropdown.getSelectedItem();
                     if (t != null) {
+                        String realTable = resolveRealTableName(t);
                         new Thread(() -> {
-                            java.util.List<String> cols = mainFrame.getDbManager().getColumnNames(t);
+                            java.util.List<String> cols = mainFrame.getDbManager().getColumnNames(realTable);
                             SwingUtilities.invokeLater(() -> {
                                 Object currentCol = leftColDropdown.getSelectedItem();
                                 leftColDropdown.setAllItems(cols);
@@ -1471,6 +1568,7 @@ import java.util.List;
                 "CROSS JOIN", "CROSS JOIN LATERAL", "CROSS APPLY", "OUTER APPLY"
             });
             Main.SearchableComboBox joinTableDropdown = new Main.SearchableComboBox();
+            JTextField aliasField = new JTextField(6);
             
             JPanel headerPanel = new JPanel();
             JPanel conditionsContainer = new JPanel();
@@ -1503,6 +1601,11 @@ import java.util.List;
                 arrowSep.setText("➔");
                 headerPanel.add(arrowSep);
                 headerPanel.add(joinTableDropdown);
+                aliasField.putClientProperty("JTextField.placeholderText", "alias");
+                aliasField.setToolTipText("Optional table alias (e.g. a, g)");
+                aliasField.setPreferredSize(new Dimension(75, 26));
+                headerPanel.add(new JLabel(" AS "));
+                headerPanel.add(aliasField);
                 
                 JButton removeBtn = com.dbtool.ui.components.ClauseBadgeFactory.createRemoveButton("Remove JOIN clause");
                 removeBtn.addActionListener(e -> {
@@ -1547,13 +1650,24 @@ import java.util.List;
             }
     
             public void updateRightColumns(java.util.List<String> cols) {
-                String t = (String) joinTableDropdown.getSelectedItem();
+                String t = getEffectiveJoinAlias(this);
                 if (t == null) t = "";
                 for (JoinConditionPanel cp : conditionPanels) {
                     cp.updateRightColumns(cols, t);
                 }
             }
         }
+
+    private String formatSelectColumnExpr(String rawCol) {
+        if (rawCol == null) return "";
+        String[] asParts = rawCol.trim().split("(?i)\\s+AS\\s+", 2);
+        if (asParts.length == 2) {
+            return mainFrame.getDbManager().quoteColumnName(asParts[0].trim())
+                + " AS "
+                + mainFrame.getDbManager().quoteColumnName(asParts[1].trim());
+        }
+        return mainFrame.getDbManager().quoteColumnName(rawCol.trim());
+    }
         private final Main mainFrame;
 
     public VisualJoinTabPanel(Main mainFrame) {

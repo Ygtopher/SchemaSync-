@@ -32,7 +32,7 @@ import com.dbtool.session.SessionManager;
 import com.dbtool.ui.components.SessionTabBar;
 
 public class Main extends JFrame {
-    public static final String APP_VERSION = "2.4.40";
+    public static final String APP_VERSION = "2.4.41";
     private JTabbedPane tabbedPane;
     private com.dbtool.panels.MultiTabContainer<BrowseTab> browseTabContainer;
     private com.dbtool.panels.MultiTabContainer<VisualJoinTab> joinTabContainer;
@@ -3533,6 +3533,7 @@ public class Main extends JFrame {
         public SearchableComboBox tableDropdown = new SearchableComboBox();
         public SearchableComboBox columnDropdown = new SearchableComboBox();
         public JComboBox<String> dirDropdown = new JComboBox<>(new String[]{"ASC", "DESC"});
+        public java.util.function.Function<String, String> tableNameResolver = java.util.function.Function.identity();
 
         public OrderByPanel(boolean showTable, List<OrderByPanel> ownerList, JPanel ownerContainer) {
             com.dbtool.ui.components.ClauseBadgeFactory.styleClauseRow(this);
@@ -3554,8 +3555,9 @@ public class Main extends JFrame {
                 tableDropdown.addActionListener(e -> {
                     String t = (String) tableDropdown.getSelectedItem();
                     if (t != null) {
+                        String resolved = tableNameResolver != null ? tableNameResolver.apply(t) : t;
                         new Thread(() -> {
-                            java.util.List<String> cols = dbManager.getColumnNames(t);
+                            java.util.List<String> cols = dbManager.getColumnNames(resolved);
                             SwingUtilities.invokeLater(() -> {
                                 Object currentCol = columnDropdown.getSelectedItem();
                                 columnDropdown.setAllItems(cols);
@@ -3613,6 +3615,7 @@ public class Main extends JFrame {
         public JComboBox<String> logicDropdown = new JComboBox<>(new String[]{"AND", "OR"});
         public SearchableComboBox tableDropdown = new SearchableComboBox();
         public SearchableComboBox columnDropdown = new SearchableComboBox();
+        public java.util.function.Function<String, String> tableNameResolver = java.util.function.Function.identity();
         JComboBox<String> operatorDropdown = new JComboBox<>(new String[]{"=", "!=", ">", "<", ">=", "<=", "LIKE", "ILIKE", "IN", "NOT IN", "BETWEEN", "IS NULL", "IS NOT NULL"});
         public com.dbtool.ui.components.DatePickerField valueField = new com.dbtool.ui.components.DatePickerField();
         final JLabel betweenAndLabel = new JLabel("AND");
@@ -3714,8 +3717,9 @@ public class Main extends JFrame {
             tableDropdown.addActionListener(e -> {
                 String t = (String) tableDropdown.getSelectedItem();
                 if (t != null) {
+                    String resolved = tableNameResolver != null ? tableNameResolver.apply(t) : t;
                     new Thread(() -> {
-                        java.util.List<String> cols = dbManager.getColumnNames(t);
+                        java.util.List<String> cols = dbManager.getColumnNames(resolved);
                         SwingUtilities.invokeLater(() -> {
                             Object currentCol = columnDropdown.getSelectedItem();
                             columnDropdown.setAllItems(cols);
@@ -4828,8 +4832,9 @@ public class Main extends JFrame {
                 applyDateMode(false);
                 return;
             }
+            String resolvedTbl = tableNameResolver != null ? tableNameResolver.apply(tbl) : tbl;
             new Thread(() -> {
-                boolean isDate = dbManager.isDateColumn(tbl, col);
+                boolean isDate = dbManager.isDateColumn(resolvedTbl, col);
                 SwingUtilities.invokeLater(() -> applyDateMode(isDate));
             }).start();
         }

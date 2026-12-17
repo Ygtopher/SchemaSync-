@@ -3,8 +3,10 @@ package com.dbtool.model;
 import java.util.ArrayList;
 import java.util.List;
 
+@com.fasterxml.jackson.annotation.JsonIgnoreProperties(ignoreUnknown = true)
 public class VisualJoinState {
     public String baseTable;
+    public String baseTableAlias;
     public boolean distinct;
     public List<String> selectedColumns = new ArrayList<>();
     public List<JoinState> joins = new ArrayList<>();
@@ -14,6 +16,7 @@ public class VisualJoinState {
     public String offset;
 
 
+    @com.fasterxml.jackson.annotation.JsonIgnoreProperties(ignoreUnknown = true)
     public static class JoinConditionState {
         public String operator;
         public String leftTable;
@@ -21,9 +24,11 @@ public class VisualJoinState {
         public String rightCol;
     }
 
+    @com.fasterxml.jackson.annotation.JsonIgnoreProperties(ignoreUnknown = true)
     public static class JoinState {
         public String type;
         public String table;
+        public String alias;
         public String leftTable;
         public String leftCol;
         public String rightCol;
