@@ -235,32 +235,48 @@ public class DatabaseManager {
                 currentSchema = "public";
             }
 
-            DatabaseMetaData metaData = connection.getMetaData();
-            try (ResultSet rs = metaData.getColumns(null, null, "%", "%")) {
-                while (rs.next()) {
-                    String sch = rs.getString("TABLE_SCHEM");
-                    String tbl = rs.getString("TABLE_NAME");
-                    String col = rs.getString("COLUMN_NAME");
-                    if (tbl != null && col != null && !col.trim().isEmpty()) {
-                        String cleanCol = col.trim();
-                        // Only cache under unadorned table name if it matches the current active schema or schema is empty/null
-                        if (sch == null || sch.isEmpty() || sch.equalsIgnoreCase(currentSchema)) {
-                            List<String> list = columnCache.computeIfAbsent(tbl, k -> new ArrayList<>());
-                            if (!list.contains(cleanCol)) {
-                                list.add(cleanCol);
-                            }
-                        }
-                        if (sch != null && !sch.isEmpty()) {
-                            List<String> listWithSchema = columnCache.computeIfAbsent(sch + "." + tbl, k -> new ArrayList<>());
-                            if (!listWithSchema.contains(cleanCol)) {
-                                listWithSchema.add(cleanCol);
-                            }
-                        }
+            if (isPostgres()) {
+                String sql = "SELECT table_schema, table_name, column_name FROM information_schema.columns "
+                        + "WHERE table_schema NOT IN ('pg_catalog', 'information_schema') "
+                        + "ORDER BY table_schema, table_name, ordinal_position";
+                try (Connection c = borrowConnection();
+                     Statement st = c.createStatement();
+                     ResultSet rs = st.executeQuery(sql)) {
+                    while (rs.next()) {
+                        cachePreloadedColumn(currentSchema, rs.getString(1), rs.getString(2), rs.getString(3));
                     }
+                    return;
+                } catch (Exception ignored) {
+                    // Fall back to DatabaseMetaData below
+                }
+            }
+
+            DatabaseMetaData metaData = connection.getMetaData();
+            String schemaPattern = isMySQL() ? null : currentSchema;
+            try (ResultSet rs = metaData.getColumns(null, schemaPattern, "%", "%")) {
+                while (rs.next()) {
+                    cachePreloadedColumn(currentSchema, rs.getString("TABLE_SCHEM"), rs.getString("TABLE_NAME"), rs.getString("COLUMN_NAME"));
                 }
             }
         } catch (Exception ignored) {
             // Non-fatal, getColumnNames will fall back to per-table metadata query
+        }
+    }
+
+    private void cachePreloadedColumn(String currentSchema, String sch, String tbl, String col) {
+        if (tbl == null || col == null || col.trim().isEmpty()) return;
+        String cleanCol = col.trim();
+        if (sch == null || sch.isEmpty() || sch.equalsIgnoreCase(currentSchema)) {
+            List<String> list = columnCache.computeIfAbsent(tbl, k -> new ArrayList<>());
+            if (!list.contains(cleanCol)) {
+                list.add(cleanCol);
+            }
+        }
+        if (sch != null && !sch.isEmpty()) {
+            List<String> listWithSchema = columnCache.computeIfAbsent(sch + "." + tbl, k -> new ArrayList<>());
+            if (!listWithSchema.contains(cleanCol)) {
+                listWithSchema.add(cleanCol);
+            }
         }
     }
 
@@ -273,24 +289,45 @@ public class DatabaseManager {
                     fkCache.computeIfAbsent(t, k -> new java.util.HashMap<>());
                 }
             }
-            DatabaseMetaData metaData = connection.getMetaData();
-            try (ResultSet rs = metaData.getImportedKeys(null, null, null)) {
-                while (rs.next()) {
-                    String fkSchema = rs.getString("FKTABLE_SCHEM");
-                    String fkTable = rs.getString("FKTABLE_NAME");
-                    String fkCol = rs.getString("FKCOLUMN_NAME");
-                    String pkTable = rs.getString("PKTABLE_NAME");
-                    String pkCol = rs.getString("PKCOLUMN_NAME");
-                    if (fkTable != null && fkCol != null && pkTable != null && pkCol != null) {
-                        fkCache.computeIfAbsent(fkTable, k -> new java.util.HashMap<>()).put(fkCol, new String[]{pkTable, pkCol});
-                        if (fkSchema != null && !fkSchema.equalsIgnoreCase("public") && !fkSchema.isEmpty()) {
-                            fkCache.computeIfAbsent(fkSchema + "." + fkTable, k -> new java.util.HashMap<>()).put(fkCol, new String[]{pkTable, pkCol});
-                        }
+            if (isPostgres()) {
+                String sql = "SELECT nsp.nspname, cls.relname, att.attname, fcls.relname, fatt.attname "
+                        + "FROM pg_constraint con "
+                        + "JOIN pg_class cls ON cls.oid = con.conrelid "
+                        + "JOIN pg_namespace nsp ON nsp.oid = cls.relnamespace "
+                        + "JOIN pg_class fcls ON fcls.oid = con.confrelid "
+                        + "JOIN pg_attribute att ON att.attrelid = cls.oid AND att.attnum = con.conkey[1] "
+                        + "JOIN pg_attribute fatt ON fatt.attrelid = fcls.oid AND fatt.attnum = con.confkey[1] "
+                        + "WHERE con.contype = 'f' AND nsp.nspname NOT IN ('pg_catalog', 'information_schema')";
+                try (Connection c = borrowConnection();
+                     Statement st = c.createStatement();
+                     ResultSet rs = st.executeQuery(sql)) {
+                    while (rs.next()) {
+                        cachePreloadedFk(rs.getString(1), rs.getString(2), rs.getString(3), rs.getString(4), rs.getString(5));
                     }
+                    return;
+                } catch (Exception ignored) {
+                    // Fall back to DatabaseMetaData below
+                }
+            }
+            DatabaseMetaData metaData = connection.getMetaData();
+            String currentSchema = null;
+            try { currentSchema = connection.getSchema(); } catch (Throwable ignored) {}
+            try (ResultSet rs = metaData.getImportedKeys(null, currentSchema, null)) {
+                while (rs.next()) {
+                    cachePreloadedFk(rs.getString("FKTABLE_SCHEM"), rs.getString("FKTABLE_NAME"),
+                            rs.getString("FKCOLUMN_NAME"), rs.getString("PKTABLE_NAME"), rs.getString("PKCOLUMN_NAME"));
                 }
             }
         } catch (Exception ignored) {
             // Non-fatal, getForeignKeys will fall back to per-table query if needed
+        }
+    }
+
+    private void cachePreloadedFk(String fkSchema, String fkTable, String fkCol, String pkTable, String pkCol) {
+        if (fkTable == null || fkCol == null || pkTable == null || pkCol == null) return;
+        fkCache.computeIfAbsent(fkTable, k -> new java.util.HashMap<>()).put(fkCol, new String[]{pkTable, pkCol});
+        if (fkSchema != null && !fkSchema.equalsIgnoreCase("public") && !fkSchema.isEmpty()) {
+            fkCache.computeIfAbsent(fkSchema + "." + fkTable, k -> new java.util.HashMap<>()).put(fkCol, new String[]{pkTable, pkCol});
         }
     }
 
@@ -832,6 +869,30 @@ public class DatabaseManager {
         List<String> tables = new ArrayList<>();
         if (connection == null) return tables;
 
+        if (isPostgres()) {
+            String sql = "SELECT table_schema, table_name FROM information_schema.tables "
+                    + "WHERE table_schema NOT IN ('pg_catalog', 'information_schema') "
+                    + "AND table_type IN ('BASE TABLE', 'VIEW') "
+                    + "ORDER BY table_schema, table_name";
+            try (Connection c = borrowConnection();
+                 Statement st = c.createStatement();
+                 ResultSet rs = st.executeQuery(sql)) {
+                while (rs.next()) {
+                    String schema = rs.getString(1);
+                    String table = rs.getString(2);
+                    if (schema != null && !schema.equalsIgnoreCase("public") && !schema.isEmpty()) {
+                        tables.add(schema + "." + table);
+                    } else {
+                        tables.add(table);
+                    }
+                }
+                tableCache = tables;
+                return tables;
+            } catch (Exception ignored) {
+                tables.clear();
+            }
+        }
+
         try {
             DatabaseMetaData metaData = connection.getMetaData();
             try (ResultSet rs = metaData.getTables(null, null, "%", new String[]{"TABLE", "VIEW"})) {
@@ -877,6 +938,7 @@ public class DatabaseManager {
         }
 
         Set<String> columnSet = new LinkedHashSet<>();
+
         try {
             DatabaseMetaData metaData = connection.getMetaData();
             String escape = metaData.getSearchStringEscape();

@@ -32,7 +32,7 @@ import com.dbtool.session.SessionManager;
 import com.dbtool.ui.components.SessionTabBar;
 
 public class Main extends JFrame {
-    public static final String APP_VERSION = "2.4.42";
+    public static final String APP_VERSION = "2.4.43";
     private JTabbedPane tabbedPane;
     private com.dbtool.panels.MultiTabContainer<BrowseTab> browseTabContainer;
     private com.dbtool.panels.MultiTabContainer<VisualJoinTab> joinTabContainer;
@@ -2590,8 +2590,10 @@ public class Main extends JFrame {
 
                     if (dbReconnected) {
                         dbManager.getTableNames();
-                        dbManager.preloadAllColumns();
-                        dbManager.preloadAllForeignKeys();
+                        com.dbtool.core.concurrency.TaskCoordinator.shared().submitRunnable("PreloadSchemaCaches", () -> {
+                            dbManager.preloadAllColumns();
+                            dbManager.preloadAllForeignKeys();
+                        });
                     }
                 } catch (Exception ex) {
                     errorMsg = ex.getMessage();
@@ -2753,10 +2755,12 @@ public class Main extends JFrame {
                 try {
                     targetDbMgr.connectPostgres(selectedFile.getAbsolutePath(), finalHost, finalPort, finalUser, finalPass, finalDbName);
                     
-                    // Pre-fetch caches in bulk (2 queries instead of N*2) so we don't freeze EDT
+                    // Pre-fetch table names now, then warm column/FK caches asynchronously so VPN connections open immediately
                     targetDbMgr.getTableNames();
-                    targetDbMgr.preloadAllColumns();
-                    targetDbMgr.preloadAllForeignKeys();
+                    com.dbtool.core.concurrency.TaskCoordinator.shared().submitRunnable("PreloadSchemaCaches", () -> {
+                        targetDbMgr.preloadAllColumns();
+                        targetDbMgr.preloadAllForeignKeys();
+                    });
 
                     SwingUtilities.invokeLater(() -> {
                         DatabaseSession session = SessionManager.getInstance().registerSession(selectedFile.getName(), "SQLITE", targetDbMgr);
@@ -3026,10 +3030,12 @@ public class Main extends JFrame {
                     targetDbMgr.connectExistingPostgres(finalHost, finalPort, finalDbName, finalUser, finalPass, finalSslMode);
                 }
                 
-                // Pre-fetch caches in bulk (2 queries instead of N*2) so we don't freeze EDT
+                // Pre-fetch table names now, then warm column/FK caches asynchronously so VPN connections open immediately
                 targetDbMgr.getTableNames();
-                targetDbMgr.preloadAllColumns();
-                targetDbMgr.preloadAllForeignKeys();
+                com.dbtool.core.concurrency.TaskCoordinator.shared().submitRunnable("PreloadSchemaCaches", () -> {
+                    targetDbMgr.preloadAllColumns();
+                    targetDbMgr.preloadAllForeignKeys();
+                });
 
                 javax.swing.SwingUtilities.invokeLater(() -> {
                     try {
@@ -4940,6 +4946,9 @@ public class Main extends JFrame {
     }
 
     public static void main(String[] args) {
+        if (System.getProperty("java.net.preferIPv4Stack") == null) {
+            System.setProperty("java.net.preferIPv4Stack", "true");
+        }
         // Prevent Java2D Direct3D / DirectDraw surface loss on Windows 10/11 when switching
         // FlatLaf themes, toggling WS_EX_LAYERED transparency, or restoring from minimized state.
         if (System.getProperty("sun.java2d.d3d") == null) {

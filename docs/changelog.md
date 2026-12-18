@@ -1,8 +1,17 @@
 # SchemaSync Changelog & Version History
 
-**Current Version:** 2.4.42  
+**Current Version:** 2.4.43  
 **Author:** NSENGIYUMVA Christophe  
 *Copyright © 2026 NSENGIYUMVA Christophe. All rights reserved.*
+
+---
+
+## [v2.4.43] - 2026-12-18
+
+### Performance
+- **Faster VPN & Remote Database Connections:** Enabled `java.net.preferIPv4Stack=true` at startup to eliminate IPv6 DNS/socket fallback stalls over IPv4 VPNs.
+- **Non-Blocking Workspace Activation:** Moved full-database column and foreign key cache preloading (`preloadAllColumns` and `preloadAllForeignKeys`) to an asynchronous background task so the workspace opens immediately once table names are loaded.
+- **Single-Query PostgreSQL Metadata Loading:** Replaced slow multi-round-trip `DatabaseMetaData` scans on PostgreSQL with single-query `information_schema` and `pg_constraint` lookups (excluding system schemas), and scoped non-PostgreSQL metadata preloading to the active schema.
 
 ---
 
