@@ -513,9 +513,10 @@ public class SqlQueryAnalyzer {
             return "NULL";
         }
         String trimmed = raw.trim();
-        // Already quoted string literal
+        // Already quoted string literal — still normalize/escape unescaped inner single quotes
         if (trimmed.length() >= 2 && trimmed.startsWith("'") && trimmed.endsWith("'")) {
-            return trimmed;
+            String inner = trimmed.substring(1, trimmed.length() - 1);
+            return "'" + inner.replace("''", "'").replace("'", "''") + "'";
         }
         // Numeric literal
         if (trimmed.matches("-?\\d+(\\.\\d+)?")) {

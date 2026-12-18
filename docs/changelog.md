@@ -1,8 +1,28 @@
 # SchemaSync Changelog & Version History
 
-**Current Version:** 2.4.41  
+**Current Version:** 2.4.42  
 **Author:** NSENGIYUMVA Christophe  
 *Copyright © 2026 NSENGIYUMVA Christophe. All rights reserved.*
+
+---
+
+## [v2.4.42] - 2026-12-18
+
+### Security & Data Safety
+- **Cascade Update FK Bypass Toggle & Safe Cleanup:** Added a `Bypass FK Checks` toggle in the Cascade Update dialog and ensured foreign key checks (MySQL, SQLite, H2) are always re-enabled in a `finally` block even when an update fails and rolls back. PostgreSQL `session_replication_role` permission errors are no longer swallowed silently.
+- **SQL Injection & Dialect Quoting Hardening:** Quoted parent table lookups in Cascade Update, escaped inner quotes in `SqlQueryAnalyzer` parameter binding and `WherePanel` literals, validated integer-only advisory lock keys and quoted `LISTEN`/`NOTIFY` channels in Data Operations (including MySQL backtick support), and escaped primary keys and identifiers in core diff/migration generators.
+- **Removed Plaintext Passwords from Session Recovery:** Stopped writing `pass` into `session_autosave.json`, resolved saved credentials from the encrypted `ProfileStoreV2` vault on restore, and scrubbed legacy `pass` fields from recovery files on startup.
+- **Auto-Updater Fail-Closed Manifest Check:** Removed the interactive unsigned-release bypass prompt when `SHA256SUMS` is missing and added CI manifest signing support in the release workflow.
+- **Removed Hardcoded Admin Scanner:** Removed the off-domain `NetworkScannerPanel` and its hardcoded `"admin"` password prompt.
+
+### Performance, Concurrency & Stability
+- **SQLite / MS Access Lock Contention Fix:** Added non-locking proxy support for embedded databases in `SessionPoolManager` so background workers no longer time out waiting 30s on `embeddedLock`.
+- **Resource Leak Fixes:** Closed `ResultSet`s in `getTableNames()`, wrapped SQL dump import streams in `try-with-resources`, closed diagnostic statements in Browse & Search, cancelled SSH `metricsTimer` on disconnect with synchronized SFTP access and cancelled SCP cleanup, and eliminated per-save virtual thread executor and `WorkspaceEventBus` leaks in the SQL Editor.
+- **Off-EDT UI Responsiveness:** Moved `buildCascadePlan`, Cascade Update parent lookups, and `DataCompareTabPanel` unified diff computation off the Swing EDT, and capped `buildCascadePlan` recursion/row limits.
+
+### Architecture & Maintainability
+- **Typed DML Coercion & NULL Handling:** Added `executeUpdateForTable` with automatic JDBC type coercion for table cell edits, Browse & Search inserts/updates (preserving empty strings `""` distinct from `<NULL>`), and Row Inspector updates.
+- **Multi-Session Cache Isolation & Cleanup:** Fixed `SqlEditorPanel` schema-modification callbacks to clear the target `DatabaseManager` cache, and removed unused icon generators and scratch test files.
 
 ---
 

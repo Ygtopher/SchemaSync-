@@ -85,6 +85,16 @@ jobs:
           fi
         )
 
+    - name: Sign SHA256SUMS Manifest (when RELEASE_SIGNING_PRIVATE_KEY secret is set)
+      if: ${{ secrets.RELEASE_SIGNING_PRIVATE_KEY != '' }}
+      shell: bash
+      env:
+        RELEASE_SIGNING_PRIVATE_KEY: ${{ secrets.RELEASE_SIGNING_PRIVATE_KEY }}
+      run: |
+        printf '%s' "$RELEASE_SIGNING_PRIVATE_KEY" > /tmp/release_ec_key.pem
+        openssl dgst -sha256 -sign /tmp/release_ec_key.pem -out release/dist/SHA256SUMS.sig release/dist/SHA256SUMS.txt
+        rm -f /tmp/release_ec_key.pem
+
     - name: Extract Detailed Release Notes from Changelog
       shell: bash
       run: |

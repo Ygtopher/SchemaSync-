@@ -46,6 +46,7 @@ public class CascadeUpdateDialog extends JDialog {
     private JTextField newValField;
     private JButton addFieldBtn;
     private JCheckBox traceLinkedCheck;
+    private JCheckBox bypassFkCheck;
     private JButton analyzeBtn;
     private JPanel extraFieldsBar;
 
@@ -294,6 +295,10 @@ public class CascadeUpdateDialog extends JDialog {
         traceLinkedCheck.setToolTipText("Uncheck to update only the target table row(s) without tracing foreign keys");
         traceLinkedCheck.addActionListener(e -> executeAnalysisAndBuildPlan());
         controlBar.add(traceLinkedCheck);
+
+        bypassFkCheck = new JCheckBox("Bypass FK Checks", false);
+        bypassFkCheck.setToolTipText("Temporarily disable foreign key checks during this transaction (automatically re-enabled afterward, even on failure)");
+        controlBar.add(bypassFkCheck);
 
         analyzeBtn = new JButton("⚡ Analyze & Trace Linked Records");
         analyzeBtn.setFont(ThemeManager.getUiFont(Font.BOLD, 12));
@@ -1034,9 +1039,10 @@ public class CascadeUpdateDialog extends JDialog {
 
         if (confirm != JOptionPane.YES_OPTION) return;
 
+        boolean bypassFk = bypassFkCheck != null && bypassFkCheck.isSelected();
         setCursor(Cursor.getPredefinedCursor(Cursor.WAIT_CURSOR));
         try {
-            dbManager.executeCascadeUpdatePlan(plan);
+            dbManager.executeCascadeUpdatePlan(plan, bypassFk);
             setCursor(Cursor.getDefaultCursor());
             JOptionPane.showMessageDialog(this,
                     "Cascade update completed successfully!\n" +
@@ -1149,44 +1155,62 @@ public class CascadeUpdateDialog extends JDialog {
 
     private void promptValidParentValue(String parentTable, String parentCol) {
         if (dbManager == null || dbManager.connection == null) return;
-        try (java.sql.Statement st = dbManager.connection.createStatement();
-             java.sql.ResultSet rs = st.executeQuery("SELECT * FROM " + parentTable + " LIMIT 200")) {
-            java.sql.ResultSetMetaData meta = rs.getMetaData();
-            int cols = meta.getColumnCount();
-            String[] headers = new String[cols];
-            int targetColIdx = 0;
-            for (int i = 0; i < cols; i++) {
-                headers[i] = meta.getColumnName(i + 1);
-                if (headers[i].equalsIgnoreCase(parentCol)) targetColIdx = i;
+        setCursor(Cursor.getPredefinedCursor(Cursor.WAIT_CURSOR));
+        new SwingWorker<Object[], Void>() {
+            @Override
+            protected Object[] doInBackground() throws Exception {
+                try (java.sql.Statement st = dbManager.connection.createStatement();
+                     java.sql.ResultSet rs = st.executeQuery("SELECT * FROM " + dbManager.quoteTableName(parentTable) + " LIMIT 200")) {
+                    java.sql.ResultSetMetaData meta = rs.getMetaData();
+                    int cols = meta.getColumnCount();
+                    String[] headers = new String[cols];
+                    int targetColIdx = 0;
+                    for (int i = 0; i < cols; i++) {
+                        headers[i] = meta.getColumnName(i + 1);
+                        if (headers[i].equalsIgnoreCase(parentCol)) targetColIdx = i;
+                    }
+                    DefaultTableModel model = new DefaultTableModel(headers, 0) {
+                        @Override public boolean isCellEditable(int r, int c) { return false; }
+                    };
+                    while (rs.next()) {
+                        Object[] row = new Object[cols];
+                        for (int i = 0; i < cols; i++) row[i] = rs.getObject(i + 1);
+                        model.addRow(row);
+                    }
+                    return new Object[]{model, targetColIdx};
+                }
             }
-            DefaultTableModel model = new DefaultTableModel(headers, 0) {
-                @Override public boolean isCellEditable(int r, int c) { return false; }
-            };
-            while (rs.next()) {
-                Object[] row = new Object[cols];
-                for (int i = 0; i < cols; i++) row[i] = rs.getObject(i + 1);
-                model.addRow(row);
+
+            @Override
+            protected void done() {
+                setCursor(Cursor.getDefaultCursor());
+                try {
+                    Object[] res = get();
+                    DefaultTableModel model = (DefaultTableModel) res[0];
+                    int targetColIdx = (Integer) res[1];
+                    if (model.getRowCount() == 0) {
+                        JOptionPane.showMessageDialog(CascadeUpdateDialog.this, "Parent table '" + parentTable + "' has no rows.", "Empty Parent Table", JOptionPane.INFORMATION_MESSAGE);
+                        return;
+                    }
+                    JTable tbl = new JTable(model);
+                    tbl.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
+                    tbl.setRowSelectionInterval(0, 0);
+                    tbl.setAutoResizeMode(JTable.AUTO_RESIZE_OFF);
+                    JScrollPane sp = new JScrollPane(tbl);
+                    sp.setPreferredSize(new Dimension(620, 280));
+                    int ok = JOptionPane.showConfirmDialog(CascadeUpdateDialog.this, sp, "Select Valid Row from " + parentTable + " (" + parentCol + ")",
+                            JOptionPane.OK_CANCEL_OPTION, JOptionPane.PLAIN_MESSAGE);
+                    if (ok == JOptionPane.OK_OPTION && tbl.getSelectedRow() >= 0) {
+                        Object val = model.getValueAt(tbl.getSelectedRow(), targetColIdx);
+                        newValField.setText(val != null ? val.toString() : "");
+                        executeAnalysisAndBuildPlan();
+                    }
+                } catch (Exception ex) {
+                    Throwable cause = ex.getCause() != null ? ex.getCause() : ex;
+                    JOptionPane.showMessageDialog(CascadeUpdateDialog.this, "Failed to load parent table '" + parentTable + "': " + cause.getMessage(),
+                            "Lookup Error", JOptionPane.ERROR_MESSAGE);
+                }
             }
-            if (model.getRowCount() == 0) {
-                JOptionPane.showMessageDialog(this, "Parent table '" + parentTable + "' has no rows.", "Empty Parent Table", JOptionPane.INFORMATION_MESSAGE);
-                return;
-            }
-            JTable tbl = new JTable(model);
-            tbl.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
-            tbl.setRowSelectionInterval(0, 0);
-            tbl.setAutoResizeMode(JTable.AUTO_RESIZE_OFF);
-            JScrollPane sp = new JScrollPane(tbl);
-            sp.setPreferredSize(new Dimension(620, 280));
-            int ok = JOptionPane.showConfirmDialog(this, sp, "Select Valid Row from " + parentTable + " (" + parentCol + ")",
-                    JOptionPane.OK_CANCEL_OPTION, JOptionPane.PLAIN_MESSAGE);
-            if (ok == JOptionPane.OK_OPTION && tbl.getSelectedRow() >= 0) {
-                Object val = model.getValueAt(tbl.getSelectedRow(), targetColIdx);
-                newValField.setText(val != null ? val.toString() : "");
-                executeAnalysisAndBuildPlan();
-            }
-        } catch (Exception ex) {
-            JOptionPane.showMessageDialog(this, "Failed to load parent table '" + parentTable + "': " + ex.getMessage(),
-                    "Lookup Error", JOptionPane.ERROR_MESSAGE);
-        }
+        }.execute();
     }
 }

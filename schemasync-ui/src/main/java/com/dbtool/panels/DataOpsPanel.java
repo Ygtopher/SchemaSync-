@@ -1201,19 +1201,24 @@ public class DataOpsPanel extends JPanel {
                 String func = (String) advisoryFuncCb.getSelectedItem();
                 String key = advisoryKeyFld.getText().trim();
                 if (key.isEmpty()) key = "42";
+                if (!key.matches("-?\\d+(,\\s*-?\\d+)?")) {
+                    setStatus("Advisory lock key must be an integer (or two comma-separated integers).", false);
+                    return null;
+                }
                 return "SELECT " + func + "(" + key + ");";
             }
             case "LISTEN / NOTIFY": {
                 String pop = (String) pubsubOpCb.getSelectedItem();
                 String ch = pubsubChanFld.getText().trim();
                 if (ch.isEmpty()) ch = "events";
+                String quotedCh = q(ch);
                 if ("NOTIFY".equals(pop)) {
                     String p = pubsubPayloadFld.getText().trim();
-                    return "NOTIFY " + ch + ", '" + p.replace("'", "''") + "';";
+                    return "NOTIFY " + quotedCh + ", '" + p.replace("'", "''") + "';";
                 } else if ("LISTEN".equals(pop)) {
-                    return "LISTEN " + ch + ";";
+                    return "LISTEN " + quotedCh + ";";
                 } else if ("UNLISTEN".equals(pop)) {
-                    return "UNLISTEN " + ch + ";";
+                    return "UNLISTEN " + quotedCh + ";";
                 } else {
                     return "UNLISTEN *;";
                 }
@@ -1441,6 +1446,9 @@ public class DataOpsPanel extends JPanel {
         if (name == null) return "";
         if (name.matches("^[a-z_][a-z0-9_]*$") && !SQL_KEYWORDS.contains(name)) {
             return name;
+        }
+        if (dbManager != null && dbManager.isMySQL()) {
+            return "`" + name.replace("`", "``") + "`";
         }
         return "\"" + name.replace("\"", "\"\"") + "\"";
     }

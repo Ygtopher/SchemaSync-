@@ -227,6 +227,7 @@ public class SessionRecoveryManager {
     public static synchronized void startAutoSaveDaemon(Supplier<SessionSnapshot> snapshotSupplier, Consumer<String> onSavedCallback, int intervalSeconds) {
         stopAutoSaveDaemon();
 
+        scrubLegacyRecoveryPasswords();
         initializeSessionLock();
 
         scheduler = Executors.newSingleThreadScheduledExecutor(r -> {
@@ -311,6 +312,31 @@ public class SessionRecoveryManager {
             }
             if (LOCK_FILE.exists()) {
                 LOCK_FILE.delete();
+            }
+        } catch (Exception ignored) {}
+    }
+
+    /**
+     * Strips any legacy plaintext "pass" fields from recovery JSON files on disk.
+     */
+    public static void scrubLegacyRecoveryPasswords() {
+        try {
+            if (!RECOVERY_DIR.exists()) return;
+            java.util.List<File> files = new java.util.ArrayList<>();
+            if (AUTOSAVE_FILE.exists()) files.add(AUTOSAVE_FILE);
+            if (ARCHIVE_DIR.exists() && ARCHIVE_DIR.isDirectory()) {
+                File[] archived = ARCHIVE_DIR.listFiles((d, name) -> name.endsWith(".json"));
+                if (archived != null) java.util.Collections.addAll(files, archived);
+            }
+            for (File f : files) {
+                try {
+                    String content = java.nio.file.Files.readString(f.toPath(), StandardCharsets.UTF_8);
+                    if (content.contains("\"pass\"")) {
+                        SessionSnapshot snap = mapper.readValue(content, SessionSnapshot.class);
+                        String scrubbed = mapper.writeValueAsString(snap);
+                        java.nio.file.Files.writeString(f.toPath(), scrubbed, StandardCharsets.UTF_8);
+                    }
+                } catch (Exception ignored) {}
             }
         } catch (Exception ignored) {}
     }

@@ -24,7 +24,6 @@ public class SessionSnapshot {
         public String port;
         public String dbName;
         public String user;
-        public String pass;
         public String filePath;
     }
 

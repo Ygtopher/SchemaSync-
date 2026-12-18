@@ -1839,27 +1839,25 @@ public class DataCompareTabPanel extends JPanel {
                 DefaultTableModel modelA = dbA.getDbManager().executeQuery(sqlA);
                 DefaultTableModel modelB = dbB.getDbManager().executeQuery(sqlB);
 
-                SwingUtilities.invokeLater(() -> {
-                    executeDataDiffBtn.setEnabled(true);
-                    executeDataDiffBtn.setText("▶ Execute & Compare Data");
+                String effectiveKey = keyCol;
+                if (effectiveKey == null || effectiveKey.isEmpty() || !hasColumn(modelA, effectiveKey) || !hasColumn(modelB, effectiveKey)) {
+                    effectiveKey = resolveKeyColumn(modelA, modelB);
+                }
 
-                    sideTableA.setModel(modelA);
-                    sideTableB.setModel(modelB);
-
-                    String effectiveKey = keyCol;
-                    if (effectiveKey == null || effectiveKey.isEmpty() || !hasColumn(modelA, effectiveKey) || !hasColumn(modelB, effectiveKey)) {
-                        effectiveKey = resolveKeyColumn(modelA, modelB);
-                    }
-
-                    if (effectiveKey == null) {
+                if (effectiveKey == null) {
+                    SwingUtilities.invokeLater(() -> {
+                        executeDataDiffBtn.setEnabled(true);
+                        executeDataDiffBtn.setText("▶ Execute & Compare Data");
+                        sideTableA.setModel(modelA);
+                        sideTableB.setModel(modelB);
                         dataStatusLabel.setText(String.format("Executed: %d rows from %s, %d rows from %s. (No matching key column found for unified diff)",
                                 modelA.getRowCount(), dbA.getLabel(), modelB.getRowCount(), dbB.getLabel()));
                         dataViewsTabbedPane.setSelectedIndex(1); // Switch to Side-by-Side View
-                        return;
-                    }
+                    });
+                    return;
+                }
 
-                    computeUnifiedDataDiff(modelA, modelB, effectiveKey, System.currentTimeMillis() - start, dbA.getLabel(), dbB.getLabel());
-                });
+                computeUnifiedDataDiff(modelA, modelB, effectiveKey, System.currentTimeMillis() - start, dbA.getLabel(), dbB.getLabel());
             } catch (Exception ex) {
                 SwingUtilities.invokeLater(() -> {
                     executeDataDiffBtn.setEnabled(true);
@@ -1876,35 +1874,46 @@ public class DataCompareTabPanel extends JPanel {
         int keyIdxB = -1;
 
         List<String> colsA = new ArrayList<>();
+        Map<String, Integer> colIdxA = new HashMap<>();
         for (int c = 0; c < modelA.getColumnCount(); c++) {
             String colName = modelA.getColumnName(c);
             colsA.add(colName);
+            colIdxA.putIfAbsent(colName, c);
             if (colName.equalsIgnoreCase(keyCol)) keyIdxA = c;
         }
 
         List<String> colsB = new ArrayList<>();
+        Map<String, Integer> colIdxB = new HashMap<>();
         for (int c = 0; c < modelB.getColumnCount(); c++) {
             String colName = modelB.getColumnName(c);
             colsB.add(colName);
+            colIdxB.putIfAbsent(colName, c);
             if (colName.equalsIgnoreCase(keyCol)) keyIdxB = c;
         }
 
         if (keyIdxA == -1 || keyIdxB == -1) {
-            JOptionPane.showMessageDialog(this, "Key column '" + keyCol + "' not found in query results.", "Warning", JOptionPane.WARNING_MESSAGE);
+            SwingUtilities.invokeLater(() -> {
+                executeDataDiffBtn.setEnabled(true);
+                executeDataDiffBtn.setText("▶ Execute & Compare Data");
+                sideTableA.setModel(modelA);
+                sideTableB.setModel(modelB);
+                JOptionPane.showMessageDialog(this, "Key column '" + keyCol + "' not found in query results.", "Warning", JOptionPane.WARNING_MESSAGE);
+            });
             return;
         }
 
         List<String> unifiedColumns = new ArrayList<>();
         unifiedColumns.add("Diff Status");
         unifiedColumns.add(keyCol);
+        Set<String> seenCols = new HashSet<>(unifiedColumns);
         for (String c : colsA) {
-            if (!c.equalsIgnoreCase(keyCol) && !unifiedColumns.contains(c)) unifiedColumns.add(c);
+            if (!c.equalsIgnoreCase(keyCol) && seenCols.add(c)) unifiedColumns.add(c);
         }
         for (String c : colsB) {
-            if (!c.equalsIgnoreCase(keyCol) && !unifiedColumns.contains(c)) unifiedColumns.add(c);
+            if (!c.equalsIgnoreCase(keyCol) && seenCols.add(c)) unifiedColumns.add(c);
         }
 
-        unifiedDiffModel = new DefaultTableModel(unifiedColumns.toArray(new String[0]), 0) {
+        DefaultTableModel computedModel = new DefaultTableModel(unifiedColumns.toArray(new String[0]), 0) {
             @Override public boolean isCellEditable(int r, int c) { return false; }
         };
 
@@ -1930,9 +1939,8 @@ public class DataCompareTabPanel extends JPanel {
                 outRow.add("🟥 IN " + labelA.toUpperCase() + " ONLY");
                 outRow.add(k);
                 for (int c = 2; c < unifiedColumns.size(); c++) {
-                    String colName = unifiedColumns.get(c);
-                    int idxA = colsA.indexOf(colName);
-                    outRow.add(idxA >= 0 ? modelA.getValueAt(r, idxA) : "-");
+                    Integer idxA = colIdxA.get(unifiedColumns.get(c));
+                    outRow.add(idxA != null ? modelA.getValueAt(r, idxA) : "-");
                 }
                 countOnlyA++;
             } else {
@@ -1941,11 +1949,11 @@ public class DataCompareTabPanel extends JPanel {
 
                 for (int c = 2; c < unifiedColumns.size(); c++) {
                     String colName = unifiedColumns.get(c);
-                    int idxA = colsA.indexOf(colName);
-                    int idxB = colsB.indexOf(colName);
+                    Integer idxA = colIdxA.get(colName);
+                    Integer idxB = colIdxB.get(colName);
 
-                    Object valA = idxA >= 0 ? modelA.getValueAt(r, idxA) : null;
-                    Object valB = idxB >= 0 ? rowB.get(idxB) : null;
+                    Object valA = idxA != null ? modelA.getValueAt(r, idxA) : null;
+                    Object valB = idxB != null ? rowB.get(idxB) : null;
 
                     String strA = valA != null ? valA.toString() : "NULL";
                     String strB = valB != null ? valB.toString() : "NULL";
@@ -1968,7 +1976,7 @@ public class DataCompareTabPanel extends JPanel {
                 outRow.add(k);
                 outRow.addAll(cellValues);
             }
-            unifiedDiffModel.addRow(outRow);
+            computedModel.addRow(outRow);
         }
 
         for (Map.Entry<com.dbtool.core.diff.CompositeKey, Vector<Object>> entry : mapB.entrySet()) {
@@ -1978,37 +1986,45 @@ public class DataCompareTabPanel extends JPanel {
 
             Vector<Object> rowB = entry.getValue();
             for (int c = 2; c < unifiedColumns.size(); c++) {
-                String colName = unifiedColumns.get(c);
-                int idxB = colsB.indexOf(colName);
-                outRow.add(idxB >= 0 ? rowB.get(idxB) : "-");
+                Integer idxB = colIdxB.get(unifiedColumns.get(c));
+                outRow.add(idxB != null ? rowB.get(idxB) : "-");
             }
-            unifiedDiffModel.addRow(outRow);
+            computedModel.addRow(outRow);
             countOnlyB++;
         }
 
-        unifiedDiffSorter = new TableRowSorter<>(unifiedDiffModel);
-        unifiedDiffTable.setModel(unifiedDiffModel);
-        unifiedDiffTable.setRowSorter(unifiedDiffSorter);
-        com.dbtool.ui.components.SmartTableColumnAdjuster.adjustColumnWidths(unifiedDiffTable);
+        final int fIdent = countIdent, fMod = countMod, fOnlyA = countOnlyA, fOnlyB = countOnlyB;
+        SwingUtilities.invokeLater(() -> {
+            executeDataDiffBtn.setEnabled(true);
+            executeDataDiffBtn.setText("▶ Execute & Compare Data");
+            sideTableA.setModel(modelA);
+            sideTableB.setModel(modelB);
 
-        int totalRows = unifiedDiffModel.getRowCount();
-        int totalDiffRows = countMod + countOnlyA + countOnlyB;
-        btnAllData.setText("All Rows (" + totalRows + ")");
-        btnDiffOnlyData.setText("Differences Only (" + totalDiffRows + ")");
-        btnModData.setText("Modified (" + countMod + ")");
-        btnOnlyAData.setText("In " + labelA + " (" + countOnlyA + ")");
-        btnOnlyBData.setText("In " + labelB + " (" + countOnlyB + ")");
-        btnSyncSelected.setEnabled(totalDiffRows > 0);
-        btnSyncAll.setEnabled(totalDiffRows > 0);
-        btnReverseSync.setEnabled(totalDiffRows > 0);
+            unifiedDiffModel = computedModel;
+            unifiedDiffSorter = new TableRowSorter<>(unifiedDiffModel);
+            unifiedDiffTable.setModel(unifiedDiffModel);
+            unifiedDiffTable.setRowSorter(unifiedDiffSorter);
+            com.dbtool.ui.components.SmartTableColumnAdjuster.adjustColumnWidths(unifiedDiffTable);
 
-        dataStatusLabel.setText(String.format("Compared in %d ms:  🟢 %d Identical | 🟨 %d Modified | 🟥 %d Only in %s | 🟩 %d Only in %s",
-                durationMs, countIdent, countMod, countOnlyA, labelA, countOnlyB, labelB));
+            int totalRows = unifiedDiffModel.getRowCount();
+            int totalDiffRows = fMod + fOnlyA + fOnlyB;
+            btnAllData.setText("All Rows (" + totalRows + ")");
+            btnDiffOnlyData.setText("Differences Only (" + totalDiffRows + ")");
+            btnModData.setText("Modified (" + fMod + ")");
+            btnOnlyAData.setText("In " + labelA + " (" + fOnlyA + ")");
+            btnOnlyBData.setText("In " + labelB + " (" + fOnlyB + ")");
+            btnSyncSelected.setEnabled(totalDiffRows > 0);
+            btnSyncAll.setEnabled(totalDiffRows > 0);
+            btnReverseSync.setEnabled(totalDiffRows > 0);
 
-        if (unifiedDiffTable.getRowCount() > 0) {
-            unifiedDiffTable.setRowSelectionInterval(0, 0);
-            inspectSelectedDiffRow();
-        }
+            dataStatusLabel.setText(String.format("Compared in %d ms:  🟢 %d Identical | 🟨 %d Modified | 🟥 %d Only in %s | 🟩 %d Only in %s",
+                    durationMs, fIdent, fMod, fOnlyA, labelA, fOnlyB, labelB));
+
+            if (unifiedDiffTable.getRowCount() > 0) {
+                unifiedDiffTable.setRowSelectionInterval(0, 0);
+                inspectSelectedDiffRow();
+            }
+        });
     }
 
     private void inspectSelectedDiffRow() {

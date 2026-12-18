@@ -283,9 +283,15 @@ public class SshSessionPanel extends JPanel {
                     public Object getTransferData(java.awt.datatransfer.DataFlavor flavor) throws java.awt.datatransfer.UnsupportedFlavorException, java.io.IOException {
                         if (!isDataFlavorSupported(flavor)) throw new java.awt.datatransfer.UnsupportedFlavorException(flavor);
                         try {
-                            File tempFile = new File(System.getProperty("java.io.tmpdir"), fileNode.name);
-                            if (sftpChannel != null) {
-                                sftpChannel.get(fileNode.fullPath, tempFile.getAbsolutePath());
+                            java.nio.file.Path tmpBase = java.nio.file.Paths.get(System.getProperty("java.io.tmpdir")).toAbsolutePath().normalize();
+                            String safeName = java.nio.file.Paths.get(fileNode.name).getFileName().toString();
+                            java.nio.file.Path target = tmpBase.resolve(safeName).normalize();
+                            if (!target.startsWith(tmpBase)) {
+                                throw new java.io.IOException("Unsafe remote file name: " + fileNode.name);
+                            }
+                            File tempFile = target.toFile();
+                            synchronized (sftpLock) {
+                                ensureSftpChannel().get(fileNode.fullPath, tempFile.getAbsolutePath());
                             }
                             return Collections.singletonList(tempFile);
                         } catch (Exception e) {
@@ -760,9 +766,15 @@ public class SshSessionPanel extends JPanel {
     }
 
     public void disconnect() {
+        if (metricsTimer != null) {
+            metricsTimer.cancel();
+            metricsTimer = null;
+        }
         new Thread(() -> {
             try {
-                if (sftpChannel != null && sftpChannel.isConnected()) sftpChannel.disconnect();
+                synchronized (sftpLock) {
+                    if (sftpChannel != null && sftpChannel.isConnected()) sftpChannel.disconnect();
+                }
                 if (shellChannel != null && shellChannel.isConnected()) shellChannel.disconnect();
                 if (session != null && session.isConnected()) session.disconnect();
             } catch (Exception ignored) {}
@@ -903,7 +915,8 @@ public class SshSessionPanel extends JPanel {
             if (checkScpAck(in) != 0) return false;
 
             long fileSize = localFile.length();
-            String header = "C0644 " + fileSize + " " + localFile.getName() + "\n";
+            String safeFileName = localFile.getName().replace('\n', '_').replace('\r', '_');
+            String header = "C0644 " + fileSize + " " + safeFileName + "\n";
             out.write(header.getBytes(java.nio.charset.StandardCharsets.UTF_8));
             out.flush();
             if (checkScpAck(in) != 0) return false;
@@ -913,13 +926,15 @@ public class SshSessionPanel extends JPanel {
             try (InputStream fis = new java.io.BufferedInputStream(new java.io.FileInputStream(localFile), buf.length)) {
                 int len;
                 while ((len = fis.read(buf)) != -1) {
-                    if (transferCancelled.get()) {
+                    if (transferCancelled.get() || !monitor.count(len)) {
+                        try {
+                            synchronized (sftpLock) {
+                                ensureSftpChannel().rm(remoteDest);
+                            }
+                        } catch (Exception ignored) {}
                         return true; // aborted by user, do not fall back to SFTP
                     }
                     out.write(buf, 0, len);
-                    if (!monitor.count(len)) {
-                        return true;
-                    }
                 }
             }
             out.write(0);
@@ -944,6 +959,9 @@ public class SshSessionPanel extends JPanel {
             int c;
             while ((c = in.read()) != '\n' && c != -1) {
                 sb.append((char) c);
+            }
+            if (sb.length() > 0) {
+                System.err.println("SCP ack (" + b + "): " + sb);
             }
         }
         return b;
@@ -1155,7 +1173,9 @@ public class SshSessionPanel extends JPanel {
         new Thread(() -> {
             try {
                 ByteArrayOutputStream baos = new ByteArrayOutputStream();
-                sftpChannel.get(fileNode.fullPath, baos);
+                synchronized (sftpLock) {
+                    ensureSftpChannel().get(fileNode.fullPath, baos);
+                }
                 String content = baos.toString("UTF-8");
                 
                 SwingUtilities.invokeLater(() -> {
@@ -1181,7 +1201,9 @@ public class SshSessionPanel extends JPanel {
                             try {
                                 byte[] bytes = textArea.getText().getBytes("UTF-8");
                                 ByteArrayInputStream bais = new ByteArrayInputStream(bytes);
-                                sftpChannel.put(bais, fileNode.fullPath);
+                                synchronized (sftpLock) {
+                                    ensureSftpChannel().put(bais, fileNode.fullPath);
+                                }
                                 SwingUtilities.invokeLater(() -> {
                                     JOptionPane.showMessageDialog(editorDialog, "Successfully saved to server!");
                                     editorDialog.dispose();
@@ -1211,10 +1233,13 @@ public class SshSessionPanel extends JPanel {
         if (confirm == JOptionPane.YES_OPTION) {
             new Thread(() -> {
                 try {
-                    if (fileNode.isDir) {
-                        sftpChannel.rmdir(fileNode.fullPath);
-                    } else {
-                        sftpChannel.rm(fileNode.fullPath);
+                    synchronized (sftpLock) {
+                        ChannelSftp ch = ensureSftpChannel();
+                        if (fileNode.isDir) {
+                            ch.rmdir(fileNode.fullPath);
+                        } else {
+                            ch.rm(fileNode.fullPath);
+                        }
                     }
                     SwingUtilities.invokeLater(() -> treeModel.removeNodeFromParent(node));
                 } catch (Exception e) {

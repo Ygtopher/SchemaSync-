@@ -50,12 +50,12 @@ public class DatabaseManager {
         boolean shouldClosePool = this.ownsSessionPool;
         this.sessionPool = null;
         this.ownsSessionPool = true;
-        if (connection != null) {
+        if (connection != null && shouldClosePool) {
             try {
                 if (!connection.isClosed()) connection.close();
             } catch (Exception ignored) {}
-            connection = null;
         }
+        connection = null;
         if (oldPool != null && shouldClosePool) {
             oldPool.close();
         }
@@ -66,19 +66,23 @@ public class DatabaseManager {
     private synchronized void replaceSessionPool(com.dbtool.core.connection.SessionPoolManager newPool, boolean ownsPool, boolean publishConnected) throws SQLException {
         com.dbtool.core.connection.SessionPoolManager oldPool = this.sessionPool;
         boolean shouldCloseOld = this.ownsSessionPool;
-        if (connection != null) {
+        if (connection != null && shouldCloseOld) {
             try {
                 if (!connection.isClosed()) connection.close();
             } catch (Exception ignored) {}
-            connection = null;
         }
+        connection = null;
         if (oldPool != null && oldPool != newPool && shouldCloseOld) {
             oldPool.close();
         }
         this.sessionPool = newPool;
         this.ownsSessionPool = ownsPool;
         if (newPool != null) {
-            this.connection = newPool.openPinnedSession();
+            if (newPool.isEmbeddedLockDb()) {
+                this.connection = newPool.createNonLockingEmbeddedProxy();
+            } else {
+                this.connection = newPool.openPinnedSession();
+            }
         }
         if (publishConnected) {
             com.dbtool.core.events.WorkspaceEventBus.shared().publish(
@@ -143,7 +147,7 @@ public class DatabaseManager {
 
     public Connection connection;
     private java.util.Properties learnedJoins = new java.util.Properties();
-    private File learnedJoinsFile;
+    private volatile File learnedJoinsFile;
     private java.util.Map<String, java.util.List<String>> columnCache = new java.util.concurrent.ConcurrentHashMap<>();
     void columnCachePutTest(String table, java.util.List<String> cols) { columnCache.put(table, cols); }
     private java.util.Map<String, java.util.Map<String, String[]>> fkCache = new java.util.concurrent.ConcurrentHashMap<>();
@@ -160,14 +164,15 @@ public class DatabaseManager {
     }
 
     public DatabaseManager() {
-        new Thread(() -> {
-            learnedJoinsFile = getSaveFile("learned_joins.properties");
-            if (learnedJoinsFile.exists()) {
-                try (FileInputStream in = new FileInputStream(learnedJoinsFile)) {
+        com.dbtool.core.concurrency.TaskCoordinator.shared().submitRunnable("LoadLearnedJoins", () -> {
+            File f = getSaveFile("learned_joins.properties");
+            learnedJoinsFile = f;
+            if (f.exists()) {
+                try (FileInputStream in = new FileInputStream(f)) {
                     learnedJoins.load(in);
-                } catch (Exception e) {}
+                } catch (Exception ignored) {}
             }
-        }).start();
+        });
     }
 
 
@@ -331,13 +336,14 @@ public class DatabaseManager {
             // Connect to the new database for dump import (single connection first)
             String targetUrl = "jdbc:postgresql://" + host + ":" + port + "/" + dbName + "?tcpKeepAlive=true&gssEncMode=disable&connectTimeout=10&socketTimeout=30";
             connection = com.dbtool.core.connection.ConnectionUtil.getConnection(targetUrl, user, pass);
-            
-            importSqlDump(dbFilePath);
-            
-            // Close dump-import connection and initialize clean SessionPoolManager so session-level state does not leak
-            if (connection != null && !connection.isClosed()) {
-                connection.close();
-                connection = null;
+            try {
+                importSqlDump(dbFilePath);
+            } finally {
+                // Close dump-import connection and initialize clean SessionPoolManager so session-level state does not leak
+                if (connection != null && !connection.isClosed()) {
+                    connection.close();
+                    connection = null;
+                }
             }
             this.lastType = "POSTGRESQL";
             replaceSessionPool(new com.dbtool.core.connection.SessionPoolManager(
@@ -728,18 +734,14 @@ public class DatabaseManager {
     }
 
     private void importSqlDump(String dbFilePath) throws Exception {
-        InputStream in = new FileInputStream(dbFilePath);
-        if (dbFilePath.toLowerCase().endsWith(".gz")) {
-            in = new GZIPInputStream(in);
-        }
-        
-        BufferedReader reader = new BufferedReader(new InputStreamReader(in, "UTF-8"));
-        StringBuilder currentStatement = new StringBuilder();
-        
-        boolean inDollarQuote = false;
-        String dollarMarker = "";
-        
-        try (Statement stmt = connection.createStatement()) {
+        try (InputStream rawIn = new FileInputStream(dbFilePath);
+             InputStream in = dbFilePath.toLowerCase().endsWith(".gz") ? new GZIPInputStream(rawIn) : rawIn;
+             BufferedReader reader = new BufferedReader(new InputStreamReader(in, "UTF-8"));
+             Statement stmt = connection.createStatement()) {
+            StringBuilder currentStatement = new StringBuilder();
+            boolean inDollarQuote = false;
+            String dollarMarker = "";
+
             String line;
             while ((line = reader.readLine()) != null) {
                 String trimmed = line.trim();
@@ -822,7 +824,6 @@ public class DatabaseManager {
                 }
             }
         }
-        reader.close();
         System.out.println("SQL Dump imported successfully to PostgreSQL.");
     }
 
@@ -833,20 +834,21 @@ public class DatabaseManager {
 
         try {
             DatabaseMetaData metaData = connection.getMetaData();
-            ResultSet rs = metaData.getTables(null, null, "%", new String[]{"TABLE", "VIEW"});
-            while (rs.next()) {
-                String schema = rs.getString("TABLE_SCHEM");
-                String table = rs.getString("TABLE_NAME");
-                
-                // Skip internal Postgres system schemas
-                if (schema != null && (schema.equalsIgnoreCase("information_schema") || schema.equalsIgnoreCase("pg_catalog"))) {
-                    continue;
-                }
-                
-                if (schema != null && !schema.equalsIgnoreCase("public") && !schema.isEmpty()) {
-                    tables.add(schema + "." + table);
-                } else {
-                    tables.add(table);
+            try (ResultSet rs = metaData.getTables(null, null, "%", new String[]{"TABLE", "VIEW"})) {
+                while (rs.next()) {
+                    String schema = rs.getString("TABLE_SCHEM");
+                    String table = rs.getString("TABLE_NAME");
+                    
+                    // Skip internal Postgres system schemas
+                    if (schema != null && (schema.equalsIgnoreCase("information_schema") || schema.equalsIgnoreCase("pg_catalog"))) {
+                        continue;
+                    }
+                    
+                    if (schema != null && !schema.equalsIgnoreCase("public") && !schema.isEmpty()) {
+                        tables.add(schema + "." + table);
+                    } else {
+                        tables.add(table);
+                    }
                 }
             }
         } catch (SQLException e) {
@@ -1223,32 +1225,33 @@ public class DatabaseManager {
         return sb.toString();
     }
 
-    public void executeUpdate(String query, java.util.List<Object> params) throws java.sql.SQLException {
+    public void executeUpdateForTable(String tableName, String query, java.util.List<String> paramColumns, java.util.List<Object> params) throws java.sql.SQLException {
         if (connection == null) throw new java.sql.SQLException("Not connected to a database.");
         ensureConnectionValid();
 
+        Map<String, ColumnDefinition> colDefs = tableName != null ? getColumnDefinitionMap(tableName) : java.util.Collections.emptyMap();
         long start = System.currentTimeMillis();
         boolean success = false;
+        int updatedRows = 0;
+        String errMsg = null;
         try (java.sql.PreparedStatement pstmt = connection.prepareStatement(query)) {
-            for (int i = 0; i < params.size(); i++) {
-                pstmt.setObject(i + 1, params.get(i));
-            }
-            int count = pstmt.executeUpdate();
-            com.dbtool.util.AppUsageTracker.recordRowsMutated(Math.max(1, count));
+            bindUpdateParams(pstmt, paramColumns, params, colDefs);
+            updatedRows = pstmt.executeUpdate();
+            com.dbtool.util.AppUsageTracker.recordRowsMutated(Math.max(1, updatedRows));
             success = true;
             lastValidCheckMs = System.currentTimeMillis();
         } catch (java.sql.SQLException e) {
-            String msg = e.getMessage().toLowerCase();
+            errMsg = e.getMessage();
+            String msg = errMsg != null ? errMsg.toLowerCase() : "";
             if (msg.contains("closed") || msg.contains("i/o") || msg.contains("broken pipe") || msg.contains("timeout") || msg.contains("connection")) {
                 try {
                     autoReconnect();
                     try (java.sql.PreparedStatement pstmt2 = connection.prepareStatement(query)) {
-                        for (int i = 0; i < params.size(); i++) {
-                            pstmt2.setObject(i + 1, params.get(i));
-                        }
-                        int count = pstmt2.executeUpdate();
-                        com.dbtool.util.AppUsageTracker.recordRowsMutated(Math.max(1, count));
+                        bindUpdateParams(pstmt2, paramColumns, params, colDefs);
+                        updatedRows = pstmt2.executeUpdate();
+                        com.dbtool.util.AppUsageTracker.recordRowsMutated(Math.max(1, updatedRows));
                         success = true;
+                        errMsg = null;
                         lastValidCheckMs = System.currentTimeMillis();
                     }
                 } catch (Exception ex) {
@@ -1258,8 +1261,28 @@ public class DatabaseManager {
                 throw e;
             }
         } finally {
-            com.dbtool.util.QueryLogger.log(query, System.currentTimeMillis() - start, success);
+            long dur = System.currentTimeMillis() - start;
+            com.dbtool.util.QueryLogger.log(query, dur, success);
+            com.dbtool.core.events.WorkspaceEventBus.shared().publish(
+                    new com.dbtool.core.events.QueryExecutedEvent(query, dur, updatedRows, success, errMsg));
         }
+    }
+
+    private void bindUpdateParams(java.sql.PreparedStatement pstmt, java.util.List<String> paramColumns,
+                                  java.util.List<Object> params, Map<String, ColumnDefinition> colDefs) throws java.sql.SQLException {
+        for (int i = 0; i < params.size(); i++) {
+            String colName = (paramColumns != null && i < paramColumns.size()) ? paramColumns.get(i) : null;
+            ColumnDefinition colDef = (colName != null && colDefs != null) ? colDefs.get(colName.toLowerCase()) : null;
+            if (colDef != null) {
+                bindTypedParameter(pstmt, i + 1, params.get(i), colDef);
+            } else {
+                pstmt.setObject(i + 1, params.get(i));
+            }
+        }
+    }
+
+    public void executeUpdate(String query, java.util.List<Object> params) throws java.sql.SQLException {
+        executeUpdateForTable(null, query, null, params);
     }
 
     public int executeUpdate(String query) throws java.sql.SQLException {
@@ -1541,6 +1564,36 @@ public class DatabaseManager {
     public java.util.Properties getSavedConnections() {
         ensureProfilesMigratedToV2();
         return com.dbtool.core.config.ProfileStoreV2.exportDbProfilesAsProperties();
+    }
+
+    /**
+     * Looks up a saved password from the encrypted ProfileStoreV2 vault by connection coordinates
+     * so session recovery never needs to store plaintext passwords on disk.
+     */
+    public String resolveSavedPassword(String type, String host, String port, String dbName, String user) {
+        try {
+            java.util.Properties props = getSavedConnections();
+            java.util.Set<String> names = new java.util.HashSet<>();
+            for (String key : props.stringPropertyNames()) {
+                int dot = key.indexOf('.');
+                if (dot > 0) names.add(key.substring(0, dot));
+            }
+            for (String name : names) {
+                String pHost = props.getProperty(name + ".host", "");
+                String pPort = props.getProperty(name + ".port", "");
+                String pDb = props.getProperty(name + ".db", "");
+                String pUser = props.getProperty(name + ".user", "");
+                String pType = props.getProperty(name + ".type", "");
+                if ((host == null || host.equalsIgnoreCase(pHost))
+                        && (port == null || port.isEmpty() || port.equals(pPort))
+                        && (dbName == null || dbName.isEmpty() || dbName.equalsIgnoreCase(pDb))
+                        && (user == null || user.equals(pUser))
+                        && (type == null || pType.isEmpty() || pType.toUpperCase().contains(type.toUpperCase()))) {
+                    return props.getProperty(name + ".pass");
+                }
+            }
+        } catch (Exception ignored) {}
+        return null;
     }
 
     public void saveSshProfile(String profileName, String host, String port, String user, String pass) {
@@ -1900,7 +1953,8 @@ public class DatabaseManager {
         }
 
         Set<String> visitedRows = new HashSet<>();
-        List<String> rootPks = getPrimaryKeys(rootTable);
+        CascadeTraceContext ctx = new CascadeTraceContext(null);
+        List<String> rootPks = ctx.getPks(rootTable);
 
         for (Map<String, Object> targetRow : targetRows) {
             CascadeRowNode rootNode = new CascadeRowNode();
@@ -1930,7 +1984,7 @@ public class DatabaseManager {
             plan.rootNodes.add(rootNode);
 
             // Recursively discover referencing child rows
-            inspectChildDependencies(rootNode, visitedRows, 1);
+            inspectChildDependencies(rootNode, visitedRows, 1, ctx);
         }
 
         // Collect in bottom-up (reverse topological) order:
@@ -2007,9 +2061,9 @@ public class DatabaseManager {
         return plan;
     }
 
-    private void inspectChildDependencies(CascadeRowNode parentNode, Set<String> visitedRows, int depth) {
-        if (depth > 10) return; // Guard against pathological depth
-        List<ExportedForeignKey> exportedFks = getExportedForeignKeys(parentNode.tableName);
+    private void inspectChildDependencies(CascadeRowNode parentNode, Set<String> visitedRows, int depth, CascadeTraceContext ctx) {
+        if (depth > 10 || visitedRows.size() >= CascadeTraceContext.MAX_TOTAL_NODES) return; // Guard against pathological depth/fanout
+        List<ExportedForeignKey> exportedFks = ctx.getExportedFks(parentNode.tableName);
 
         for (ExportedForeignKey efk : exportedFks) {
             boolean matchable = true;
@@ -2041,8 +2095,9 @@ public class DatabaseManager {
             if (!matchable || matchParams.isEmpty()) continue;
 
             String query = "SELECT * FROM " + quoteTableName(efk.childTable) + " WHERE " + where.toString();
-            Map<String, ColumnDefinition> childColDefMap = getColumnDefinitionMap(efk.childTable);
+            Map<String, ColumnDefinition> childColDefMap = ctx.getColDefs(efk.childTable);
             try (PreparedStatement pstmt = connection.prepareStatement(query)) {
+                pstmt.setMaxRows(CascadeTraceContext.MAX_ROWS_PER_QUERY);
                 for (int p = 0; p < matchParams.size(); p++) {
                     String fkCol = p < efk.childColumns.size() ? efk.childColumns.get(p) : null;
                     ColumnDefinition cd = fkCol != null ? childColDefMap.get(fkCol.toLowerCase()) : null;
@@ -2051,9 +2106,9 @@ public class DatabaseManager {
                 try (ResultSet rs = pstmt.executeQuery()) {
                     ResultSetMetaData md = rs.getMetaData();
                     int colCount = md.getColumnCount();
-                    List<String> childPks = getPrimaryKeys(efk.childTable);
+                    List<String> childPks = ctx.getPks(efk.childTable);
 
-                    while (rs.next()) {
+                    while (rs.next() && visitedRows.size() < CascadeTraceContext.MAX_TOTAL_NODES) {
                         CascadeRowNode childNode = new CascadeRowNode();
                         childNode.tableName = efk.childTable;
                         childNode.depth = depth;
@@ -2084,7 +2139,7 @@ public class DatabaseManager {
                             visitedRows.add(fingerprint);
                             parentNode.children.add(childNode);
                             // Recurse to find grandchildren
-                            inspectChildDependencies(childNode, visitedRows, depth + 1);
+                            inspectChildDependencies(childNode, visitedRows, depth + 1, ctx);
                         }
                     }
                 }
@@ -2515,27 +2570,6 @@ public class DatabaseManager {
         return null;
     }
 
-    private String resolveChildUpdateColumn(String tableName,
-                                            List<String> tableCols,
-                                            ExportedForeignKey efk,
-                                            CascadeUpdatePlan plan,
-                                            Map<String, String> tableColumnOverrides) {
-        if (tableColumnOverrides != null && tableColumnOverrides.containsKey(tableName)) {
-            String override = tableColumnOverrides.get(tableName);
-            if ("__SKIP__".equalsIgnoreCase(override) || override == null || override.trim().isEmpty()) {
-                return null;
-            }
-            return override;
-        }
-
-        if (plan.isKeyCascade && efk != null && !efk.childColumns.isEmpty()) {
-            return efk.childColumns.get(0);
-        }
-
-        String rootCol = plan.fieldUpdates.keySet().iterator().next();
-        return matchSingleChildColumn(rootCol, tableCols, efk, plan.isKeyCascade);
-    }
-
     private Object resolveChildNewValue(String tableName, String targetCol, CascadeUpdatePlan plan, Map<String, Object> tableValueOverrides) {
         if (tableValueOverrides != null && tableValueOverrides.containsKey(tableName)) {
             return tableValueOverrides.get(tableName);
@@ -2759,24 +2793,29 @@ public class DatabaseManager {
         connection.setAutoCommit(false);
 
         Statement stmt = null;
+        boolean fkChecksDisabled = false;
+        int totalUpdated = 0;
         try {
             stmt = connection.createStatement();
             if (isPostgres()) {
                 try { stmt.execute("SET CONSTRAINTS ALL DEFERRED;"); } catch (Exception ignored) {}
                 if (bypassForeignKeys) {
                     stmt.execute("SET LOCAL session_replication_role = 'replica';");
+                    fkChecksDisabled = true;
                 }
-            } else if (isMySQL()) {
-                try { stmt.execute("SET FOREIGN_KEY_CHECKS = 0;"); } catch (Exception ignored) {}
-            } else if (isSQLite()) {
-                try { stmt.execute("PRAGMA foreign_keys = OFF;"); } catch (Exception ignored) {}
-            } else if (isH2()) {
-                try { stmt.execute("SET REFERENTIAL_INTEGRITY FALSE;"); } catch (Exception ignored) {}
+            } else if (bypassForeignKeys) {
+                if (isMySQL()) {
+                    stmt.execute("SET FOREIGN_KEY_CHECKS = 0;");
+                    fkChecksDisabled = true;
+                } else if (isSQLite()) {
+                    stmt.execute("PRAGMA foreign_keys = OFF;");
+                    fkChecksDisabled = true;
+                } else if (isH2()) {
+                    stmt.execute("SET REFERENTIAL_INTEGRITY FALSE;");
+                    fkChecksDisabled = true;
+                }
             }
-        } catch (Exception ignored) {}
 
-        int totalUpdated = 0;
-        try {
             for (PreparedUpdate pu : plan.executableUpdates) {
                 try (PreparedStatement pstmt = connection.prepareStatement(pu.sql)) {
                     for (int i = 0; i < pu.params.size(); i++) {
@@ -2789,22 +2828,25 @@ public class DatabaseManager {
                 }
             }
 
-            try {
-                if (isMySQL() && stmt != null) {
-                    stmt.execute("SET FOREIGN_KEY_CHECKS = 1;");
-                } else if (isSQLite() && stmt != null) {
-                    stmt.execute("PRAGMA foreign_keys = ON;");
-                } else if (isH2() && stmt != null) {
-                    stmt.execute("SET REFERENTIAL_INTEGRITY TRUE;");
-                }
-            } catch (Exception ignored) {}
-
             connection.commit();
             com.dbtool.util.AppUsageTracker.recordRowsMutated(Math.max(1, totalUpdated));
         } catch (SQLException ex) {
-            connection.rollback();
+            try {
+                connection.rollback();
+            } catch (Exception ignored) {}
             throw ex;
         } finally {
+            if (fkChecksDisabled && stmt != null) {
+                try {
+                    if (isMySQL()) {
+                        stmt.execute("SET FOREIGN_KEY_CHECKS = 1;");
+                    } else if (isSQLite()) {
+                        stmt.execute("PRAGMA foreign_keys = ON;");
+                    } else if (isH2()) {
+                        stmt.execute("SET REFERENTIAL_INTEGRITY TRUE;");
+                    }
+                } catch (Exception ignored) {}
+            }
             if (stmt != null) {
                 try { stmt.close(); } catch (Exception ignored) {}
             }

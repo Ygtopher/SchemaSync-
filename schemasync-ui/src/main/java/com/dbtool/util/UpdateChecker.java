@@ -652,35 +652,27 @@ public class UpdateChecker {
                     if (!tempDir.exists()) tempDir.mkdirs();
 
                     Map<String, String> manifest = null;
-                    if (shaSumsUrl != null && !shaSumsUrl.isEmpty()) {
-                        SwingUtilities.invokeLater(() -> statusLabel.setText("Verifying release SHA256SUMS manifest & signature..."));
-                        manifest = downloadAndVerifyManifest(shaSumsUrl, shaSumsSigUrl, resolveReleaseSigningKey(), tempDir);
-                    } else {
-                        AtomicBoolean allowUnsigned = new AtomicBoolean(false);
-                        SwingUtilities.invokeAndWait(() -> {
-                            int choice = JOptionPane.showConfirmDialog(
+                    if (shaSumsUrl == null || shaSumsUrl.isEmpty()) {
+                        SwingUtilities.invokeLater(() -> {
+                            statusLabel.setText("Update aborted (missing SHA256SUMS integrity manifest).");
+                            progressBar.setVisible(false);
+                            updateNowBtn.setEnabled(true);
+                            downloadInstallerBtn.setEnabled(true);
+                            viewGithubBtn.setEnabled(true);
+                            laterBtn.setText("Later");
+                            isDownloading.set(false);
+                            JOptionPane.showMessageDialog(
                                     dlg,
-                                    "⚠ This release does not include a SHA256SUMS integrity manifest.\n"
-                                            + "Only continue if you explicitly trust this legacy GitHub release.\n\nProceed with unverified update?",
-                                    "Unverified Release Warning",
-                                    JOptionPane.YES_NO_OPTION,
-                                    JOptionPane.WARNING_MESSAGE
+                                    "This release is missing a SHA256SUMS integrity manifest and cannot be verified.\n"
+                                            + "Auto-update was aborted for your security.",
+                                    "Unverified Release Blocked",
+                                    JOptionPane.ERROR_MESSAGE
                             );
-                            allowUnsigned.set(choice == JOptionPane.YES_OPTION);
                         });
-                        if (!allowUnsigned.get()) {
-                            SwingUtilities.invokeLater(() -> {
-                                statusLabel.setText("Update aborted (missing SHA256SUMS manifest).");
-                                progressBar.setVisible(false);
-                                updateNowBtn.setEnabled(true);
-                                downloadInstallerBtn.setEnabled(true);
-                                viewGithubBtn.setEnabled(true);
-                                laterBtn.setText("Later");
-                                isDownloading.set(false);
-                            });
-                            return;
-                        }
+                        return;
                     }
+                    SwingUtilities.invokeLater(() -> statusLabel.setText("Verifying release SHA256SUMS manifest & signature..."));
+                    manifest = downloadAndVerifyManifest(shaSumsUrl, shaSumsSigUrl, resolveReleaseSigningKey(), tempDir);
 
                     tempInstaller = new File(tempDir, autoUpdateFileName);
 
@@ -995,7 +987,9 @@ public class UpdateChecker {
 
     public static Map<String, String> downloadAndVerifyManifest(String shaSumsUrl, String shaSumsSigUrl,
                                                                 PublicKey signingKey, File tempDir) throws Exception {
-        if (shaSumsUrl == null || shaSumsUrl.isEmpty()) return null;
+        if (shaSumsUrl == null || shaSumsUrl.isEmpty()) {
+            throw new SecurityException("Release SHA256SUMS integrity manifest URL is missing.");
+        }
         File sumsFile = new File(tempDir, "SHA256SUMS");
         downloadFileWithRedirects(shaSumsUrl, sumsFile, null, null);
         byte[] manifestBytes = Files.readAllBytes(sumsFile.toPath());

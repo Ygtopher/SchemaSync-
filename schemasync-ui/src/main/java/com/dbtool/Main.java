@@ -32,7 +32,7 @@ import com.dbtool.session.SessionManager;
 import com.dbtool.ui.components.SessionTabBar;
 
 public class Main extends JFrame {
-    public static final String APP_VERSION = "2.4.41";
+    public static final String APP_VERSION = "2.4.42";
     private JTabbedPane tabbedPane;
     private com.dbtool.panels.MultiTabContainer<BrowseTab> browseTabContainer;
     private com.dbtool.panels.MultiTabContainer<VisualJoinTab> joinTabContainer;
@@ -514,7 +514,9 @@ public class Main extends JFrame {
                 sql.append(dbManager.quoteColumnName(actualCol)).append(" = ? WHERE ");
                 
                 List<Object> params = new ArrayList<>();
+                List<String> paramCols = new ArrayList<>();
                 params.add(aValue);
+                paramCols.add(actualCol);
 
                 List<String> pks = dbManager.getPrimaryKeys(actualTable);
                 List<Integer> pkIndices = new ArrayList<>();
@@ -541,6 +543,7 @@ public class Main extends JFrame {
                         } else {
                             sql.append(" = ?");
                             params.add(val);
+                            paramCols.add(matchedPks.get(i));
                         }
                         if (i < pkIndices.size() - 1) sql.append(" AND ");
                     }
@@ -567,12 +570,13 @@ public class Main extends JFrame {
                         } else {
                             sql.append(" = ?");
                             params.add(val);
+                            paramCols.add(curCol);
                         }
                     }
                 }
                 
                 try {
-                    dbManager.executeUpdate(sql.toString(), params);
+                    dbManager.executeUpdateForTable(actualTable, sql.toString(), paramCols, params);
                     super.setValueAt(aValue, row, column);
                 } catch (SQLException e) {
                     JOptionPane.showMessageDialog(Main.this, "Update failed:\n" + e.getMessage(), "Database Error", JOptionPane.ERROR_MESSAGE);
@@ -616,7 +620,7 @@ public class Main extends JFrame {
     private JButton exportDbBtn = new JButton("Export DB");
     private JButton autoSaveIndicatorBtn = new JButton("💾 Auto-Saved");
     private JButton toggleSidebarBtn;
-    private com.dbtool.panels.NetworkScannerPanel networkScannerPanel = new com.dbtool.panels.NetworkScannerPanel();
+
 
     private com.dbtool.ui.components.StatusBar statusBar = new com.dbtool.ui.components.StatusBar();
     private JPanel connectionPill;
@@ -700,20 +704,22 @@ public class Main extends JFrame {
             }
         });
         panel.setOnSchemaModified(() -> {
-            dbManager.clearCache();
-            loadedTables = dbManager.getTableNames();
-            if (browseTabContainer != null) {
-                for (BrowseTab tab : browseTabContainer.getTabs()) {
-                    tab.refreshTables();
+            targetDbMgr.clearCache();
+            if (targetDbMgr == this.dbManager) {
+                loadedTables = targetDbMgr.getTableNames();
+                if (browseTabContainer != null) {
+                    for (BrowseTab tab : browseTabContainer.getTabs()) {
+                        tab.refreshTables();
+                    }
                 }
-            }
-            if (joinTabContainer != null) {
-                for (VisualJoinTab tab : joinTabContainer.getTabs()) {
-                    tab.refreshTables();
+                if (joinTabContainer != null) {
+                    for (VisualJoinTab tab : joinTabContainer.getTabs()) {
+                        tab.refreshTables();
+                    }
                 }
+                if (schemaPanel != null) schemaPanel.refresh();
+                if (erDiagramPanel != null) erDiagramPanel.markNeedsRefresh(targetDbMgr);
             }
-            if (schemaPanel != null) schemaPanel.refresh();
-            if (erDiagramPanel != null) erDiagramPanel.markNeedsRefresh(dbManager);
         });
         return panel;
     }
@@ -1608,27 +1614,6 @@ public class Main extends JFrame {
             menu.add(mSeed);
 
             menu.addSeparator();
-            JMenuItem mAdminScanner = new JMenuItem("🛰️ Network Host Scanner (Admin)...");
-            mAdminScanner.addActionListener(ev -> {
-                if (tabbedPane.indexOfComponent(networkScannerPanel) != -1) {
-                    tabbedPane.remove(networkScannerPanel);
-                    com.dbtool.ui.components.NotificationToast.show(Main.this, "Network Scanner closed.", com.dbtool.ui.components.NotificationToast.Type.INFO);
-                    return;
-                }
-                JPasswordField pf = new JPasswordField();
-                int okCxl = JOptionPane.showConfirmDialog(Main.this, pf, "Enter Admin Password", JOptionPane.OK_CANCEL_OPTION, JOptionPane.PLAIN_MESSAGE);
-                if (okCxl == JOptionPane.OK_OPTION) {
-                    String password = new String(pf.getPassword());
-                    if ("admin".equals(password)) {
-                        tabbedPane.addTab("Network Scanner", networkScannerPanel);
-                        tabbedPane.setSelectedComponent(networkScannerPanel);
-                        com.dbtool.ui.components.NotificationToast.show(Main.this, "Network Scanner unlocked.", com.dbtool.ui.components.NotificationToast.Type.SUCCESS);
-                    } else {
-                        JOptionPane.showMessageDialog(Main.this, "Incorrect password!", "Access Denied", JOptionPane.ERROR_MESSAGE);
-                    }
-                }
-            });
-            menu.add(mAdminScanner);
 
             JMenuItem mDrivers = new JMenuItem("🔌 External JDBC Driver Manager...");
             mDrivers.addActionListener(ev -> new com.dbtool.panels.DriverManagerDialog(Main.this).setVisible(true));
@@ -2495,7 +2480,6 @@ public class Main extends JFrame {
                 snapshot.connection.port = dbManager.getLastPort();
                 snapshot.connection.dbName = dbManager.getLastDbName();
                 snapshot.connection.user = dbManager.getLastUser();
-                snapshot.connection.pass = dbManager.getLastPass();
             } else if (dumpFile != null && (dumpFile.toLowerCase().endsWith(".sql") || dumpFile.toLowerCase().endsWith(".sql.gz"))) {
                 snapshot.connection.type = "POSTGRES";
                 snapshot.connection.filePath = dumpFile;
@@ -2503,14 +2487,12 @@ public class Main extends JFrame {
                 snapshot.connection.port = dbManager.getLastPort();
                 snapshot.connection.dbName = dbManager.getLastDbName();
                 snapshot.connection.user = dbManager.getLastUser();
-                snapshot.connection.pass = dbManager.getLastPass();
             } else if (dbManager.getLastHost() != null) {
                 snapshot.connection.type = "POSTGRES";
                 snapshot.connection.host = dbManager.getLastHost();
                 snapshot.connection.port = dbManager.getLastPort();
                 snapshot.connection.dbName = dbManager.getLastDbName();
                 snapshot.connection.user = dbManager.getLastUser();
-                snapshot.connection.pass = dbManager.getLastPass();
             } else if (dumpFile != null) {
                 snapshot.connection.type = "FILE";
                 snapshot.connection.filePath = dumpFile;
@@ -2585,20 +2567,25 @@ public class Main extends JFrame {
                         dbManager.connect(filePath);
                         dbReconnected = true;
                     } else if ("MYSQL".equalsIgnoreCase(connType) && snapshot.connection.host != null) {
-                        dbManager.connectMySQL(snapshot.connection.host, snapshot.connection.port, snapshot.connection.dbName, snapshot.connection.user, snapshot.connection.pass);
-                        dbReconnected = true;
+                        String restoredPass = dbManager.resolveSavedPassword("MYSQL", snapshot.connection.host, snapshot.connection.port, snapshot.connection.dbName, snapshot.connection.user);
+                        if (restoredPass != null) {
+                            dbManager.connectMySQL(snapshot.connection.host, snapshot.connection.port, snapshot.connection.dbName, snapshot.connection.user, restoredPass);
+                            dbReconnected = true;
+                        }
                     } else if ("POSTGRES".equalsIgnoreCase(connType)) {
+                        String restoredPass = dbManager.resolveSavedPassword("POSTGRES", snapshot.connection.host, snapshot.connection.port, snapshot.connection.dbName, snapshot.connection.user);
                         if (filePath != null && !filePath.isEmpty() && (filePath.toLowerCase().endsWith(".sql") || filePath.toLowerCase().endsWith(".sql.gz"))) {
                             dbManager.connectPostgres(filePath,
                                     snapshot.connection.host != null ? snapshot.connection.host : "localhost",
                                     snapshot.connection.port != null ? snapshot.connection.port : "5432",
                                     snapshot.connection.user != null ? snapshot.connection.user : "postgres",
-                                    snapshot.connection.pass != null ? snapshot.connection.pass : "postgres",
+                                    restoredPass != null ? restoredPass : "postgres",
                                     snapshot.connection.dbName != null ? snapshot.connection.dbName : "analyzer_db");
-                        } else if (snapshot.connection.host != null) {
-                            dbManager.connectExistingPostgres(snapshot.connection.host, snapshot.connection.port, snapshot.connection.dbName, snapshot.connection.user, snapshot.connection.pass);
+                            dbReconnected = true;
+                        } else if (snapshot.connection.host != null && restoredPass != null) {
+                            dbManager.connectExistingPostgres(snapshot.connection.host, snapshot.connection.port, snapshot.connection.dbName, snapshot.connection.user, restoredPass);
+                            dbReconnected = true;
                         }
-                        dbReconnected = true;
                     }
 
                     if (dbReconnected) {
@@ -4744,8 +4731,13 @@ public class Main extends JFrame {
         private String formatSingleValue(String val) {
             if (val == null) return "NULL";
             val = val.trim();
-            if ((val.startsWith("'") && val.endsWith("'")) || (val.startsWith("\"") && val.endsWith("\""))) {
-                return val;
+            if (val.length() >= 2 && val.startsWith("'") && val.endsWith("'")) {
+                String inner = val.substring(1, val.length() - 1);
+                return "'" + inner.replace("''", "'").replace("'", "''") + "'";
+            }
+            if (val.length() >= 2 && val.startsWith("\"") && val.endsWith("\"")) {
+                String inner = val.substring(1, val.length() - 1);
+                return "\"" + inner.replace("\"\"", "\"").replace("\"", "\"\"") + "\"";
             }
             try {
                 Double.parseDouble(val);
@@ -4802,8 +4794,10 @@ public class Main extends JFrame {
                 if (!v2.isEmpty()) {
                     if (v1.isEmpty()) return "";
                     sb.append(formatSingleValue(v1)).append(" AND ").append(formatSingleValue(v2)).append(" ");
-                } else {
+                } else if (v1.toUpperCase(java.util.Locale.ROOT).contains(" AND ")) {
                     sb.append(v1).append(" ");
+                } else {
+                    return "";
                 }
                 return sb.toString();
             }

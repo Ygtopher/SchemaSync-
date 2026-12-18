@@ -83,7 +83,7 @@ public class SessionPoolManager implements ConnectionProvider {
         return DatabaseType.GENERIC;
     }
 
-    private boolean isEmbeddedLockDb() {
+    public boolean isEmbeddedLockDb() {
         return databaseType == DatabaseType.SQLITE || databaseType == DatabaseType.MS_ACCESS;
     }
 
@@ -222,6 +222,39 @@ public class SessionPoolManager implements ConnectionProvider {
             return borrowConnection();
         }
         return ConnectionUtil.getConnection(jdbcUrl, username, password);
+    }
+
+    /**
+     * Returns a non-closing proxy to the shared embedded connection without holding {@code embeddedLock},
+     * allowing background workers to call {@link #borrowConnection()} from other threads without 30s timeouts.
+     */
+    public Connection createNonLockingEmbeddedProxy() throws SQLException {
+        if (closed) {
+            throw new SQLException("Session pool is closed.");
+        }
+        try (Connection probe = borrowConnection()) {
+            if (probe == null || probe.isClosed()) {
+                throw new SQLException("Failed to initialize embedded connection.");
+            }
+        }
+        final Connection delegate = embeddedConnection;
+        return (Connection) Proxy.newProxyInstance(
+                Connection.class.getClassLoader(),
+                new Class<?>[]{Connection.class},
+                (proxy, method, args) -> {
+                    if ("close".equals(method.getName()) && (args == null || args.length == 0)) {
+                        return null;
+                    }
+                    if ("isClosed".equals(method.getName()) && (args == null || args.length == 0)) {
+                        return closed || delegate == null || delegate.isClosed();
+                    }
+                    try {
+                        return method.invoke(delegate, args);
+                    } catch (InvocationTargetException ite) {
+                        throw ite.getTargetException();
+                    }
+                }
+        );
     }
 
     @Override

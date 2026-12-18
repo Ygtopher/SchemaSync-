@@ -31,7 +31,6 @@
 -keep class com.dbtool.util.QueryHistory$* { *; }
 -keep class com.dbtool.util.SessionRecoveryManager$* { *; }
 -keep class com.dbtool.util.ConnectionProfile* { *; }
--keep class com.dbtool.util.SessionSnapshot* { *; }
 -keepclassmembers class * {
     @com.fasterxml.jackson.annotation.* <fields>;
     @com.fasterxml.jackson.annotation.* <methods>;

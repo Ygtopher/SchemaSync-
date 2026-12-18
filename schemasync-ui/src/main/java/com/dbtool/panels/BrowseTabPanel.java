@@ -769,9 +769,15 @@ import java.util.List;
             return;
         }
 
+        List<String> insertParamCols = new ArrayList<>();
+        for (int i = 0; i < cols.size(); i++) {
+            String val = fields.get(i).getText().trim();
+            if (!val.isEmpty()) insertParamCols.add(cols.get(i));
+        }
+
         sql.append(vals).append(")");
         try {
-            mainFrame.getDbManager().executeUpdate(sql.toString(), params);
+            mainFrame.getDbManager().executeUpdateForTable(tbl, sql.toString(), insertParamCols, params);
             JOptionPane.showMessageDialog(this, "Row inserted successfully.", "Success", JOptionPane.INFORMATION_MESSAGE);
             loadTableData();
         } catch (Exception ex) {
@@ -828,15 +834,19 @@ import java.util.List;
 
         if (!showResizableRowFormDialog("✏️ Update Row in " + tbl, labels, fields, "Update Row")) return;
 
-        // Collect changed fields
+        // Collect changed fields (distinguishing <NULL> from empty string "")
         List<String> changedCols = new ArrayList<>();
         List<Object> newValues = new ArrayList<>();
         for (int c = 0; c < totalCols; c++) {
-            String oldValStr = oldValues.get(c) != null ? oldValues.get(c).toString() : "";
-            String newValStr = fields.get(c).getText().trim();
+            Object oldObj = oldValues.get(c);
+            String oldValStr = oldObj != null ? oldObj.toString() : "<NULL>";
+            String newValStr = fields.get(c).getText();
+            if (oldObj == null && newValStr.trim().isEmpty()) {
+                continue; // Unchanged NULL
+            }
             if (!newValStr.equals(oldValStr)) {
                 changedCols.add(colNames.get(c));
-                newValues.add(newValStr.isEmpty() ? null : newValStr);
+                newValues.add("<NULL>".equalsIgnoreCase(newValStr.trim()) ? null : newValStr);
             }
         }
 
@@ -847,9 +857,11 @@ import java.util.List;
 
         StringBuilder sql = new StringBuilder("UPDATE " + mainFrame.getDbManager().quoteTableName(tbl) + " SET ");
         List<Object> params = new ArrayList<>();
+        List<String> paramCols = new ArrayList<>();
         for (int i = 0; i < changedCols.size(); i++) {
             sql.append(mainFrame.getDbManager().quoteColumnName(changedCols.get(i))).append(" = ?");
             params.add(newValues.get(i));
+            paramCols.add(changedCols.get(i));
             if (i < changedCols.size() - 1) sql.append(", ");
         }
 
@@ -878,6 +890,7 @@ import java.util.List;
                 } else {
                     sql.append(" = ?");
                     params.add(val);
+                    paramCols.add(matchedPks.get(i));
                 }
                 if (i < pkIndices.size() - 1) sql.append(" AND ");
             }
@@ -893,12 +906,13 @@ import java.util.List;
                 } else {
                     sql.append(" = ?");
                     params.add(val);
+                    paramCols.add(colNames.get(c));
                 }
             }
         }
 
         try {
-            mainFrame.getDbManager().executeUpdate(sql.toString(), params);
+            mainFrame.getDbManager().executeUpdateForTable(tbl, sql.toString(), paramCols, params);
             JOptionPane.showMessageDialog(this, "Row updated successfully.", "Success", JOptionPane.INFORMATION_MESSAGE);
             loadTableData();
         } catch (Exception ex) {
@@ -1085,14 +1099,26 @@ import java.util.List;
         }
 
         setCursor(Cursor.getPredefinedCursor(Cursor.WAIT_CURSOR));
-        try {
-            com.dbtool.DatabaseManager.CascadePlan plan = mainFrame.getDbManager().buildCascadePlan(tbl, targetRows);
-            setCursor(Cursor.getDefaultCursor());
-            new com.dbtool.panels.CascadeDeleteDialog(mainFrame, mainFrame.getDbManager(), plan, this::loadTableData).setVisible(true);
-        } catch (Exception ex) {
-            setCursor(Cursor.getDefaultCursor());
-            JOptionPane.showMessageDialog(this, "Failed to inspect foreign key dependencies:\n" + ex.getMessage(), "Inspection Error", JOptionPane.ERROR_MESSAGE);
-        }
+        final String targetTableName = tbl;
+        final List<Map<String, Object>> finalTargetRows = targetRows;
+        new SwingWorker<com.dbtool.DatabaseManager.CascadePlan, Void>() {
+            @Override
+            protected com.dbtool.DatabaseManager.CascadePlan doInBackground() {
+                return mainFrame.getDbManager().buildCascadePlan(targetTableName, finalTargetRows);
+            }
+
+            @Override
+            protected void done() {
+                setCursor(Cursor.getDefaultCursor());
+                try {
+                    com.dbtool.DatabaseManager.CascadePlan plan = get();
+                    new com.dbtool.panels.CascadeDeleteDialog(mainFrame, mainFrame.getDbManager(), plan, BrowseTabPanel.this::loadTableData).setVisible(true);
+                } catch (Exception ex) {
+                    Throwable cause = ex.getCause() != null ? ex.getCause() : ex;
+                    JOptionPane.showMessageDialog(BrowseTabPanel.this, "Failed to inspect foreign key dependencies:\n" + cause.getMessage(), "Inspection Error", JOptionPane.ERROR_MESSAGE);
+                }
+            }
+        }.execute();
     }
 
     public String getSelectedTable() {
@@ -2056,18 +2082,20 @@ import java.util.List;
                 });
             } catch (Exception ex) {
                 ex.printStackTrace();
+                String debugInfo = "Query: " + finalQuery + "\n";
+                try (java.sql.Connection c = mainFrame.getDbManager().borrowConnection();
+                     java.sql.Statement st = c.createStatement();
+                     java.sql.ResultSet rs = st.executeQuery("SELECT current_database(), current_schema()")) {
+                    if (rs.next()) debugInfo += "DB: " + rs.getString(1) + ", Schema: " + rs.getString(2) + "\n";
+                } catch (Exception ignored) {}
+                final String finalDebugInfo = debugInfo;
                 SwingUtilities.invokeLater(() -> {
                     if (!append) {
                         browseTable.setModel(new DefaultTableModel(new Object[][]{{"Error"}}, new String[]{"Status"}));
                         browseRowCountLabel.setText(" (Error)");
                     }
                     isBrowseLoading = false;
-                    String debugInfo = "Query: " + finalQuery + "\n";
-                    try (java.sql.Connection c = mainFrame.getDbManager().borrowConnection();
-                         java.sql.ResultSet rs = c.createStatement().executeQuery("SELECT current_database(), current_schema()")) {
-                        if (rs.next()) debugInfo += "DB: " + rs.getString(1) + ", Schema: " + rs.getString(2) + "\n";
-                    } catch (Exception e) {}
-                    JOptionPane.showMessageDialog(mainFrame, debugInfo + "Error fetching data: " + ex.getMessage(), "Error", JOptionPane.ERROR_MESSAGE);
+                    JOptionPane.showMessageDialog(mainFrame, finalDebugInfo + "Error fetching data: " + ex.getMessage(), "Error", JOptionPane.ERROR_MESSAGE);
                 });
             }
         });

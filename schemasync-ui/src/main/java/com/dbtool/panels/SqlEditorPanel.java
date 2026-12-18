@@ -109,8 +109,21 @@ public class SqlEditorPanel extends JPanel {
 
     public void disposeSessionResources() {
         draftSaveTimer.stop();
+        draftSaveExecutor.shutdownNow();
+        if (connectionChangedSub != null) {
+            try { connectionChangedSub.close(); } catch (Exception ignored) {}
+            connectionChangedSub = null;
+        }
         closePinnedConnectionQuietly();
     }
+
+    private AutoCloseable connectionChangedSub;
+    private final java.util.concurrent.ExecutorService draftSaveExecutor =
+            java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
+                Thread t = new Thread(r, "SqlDraftSave");
+                t.setDaemon(true);
+                return t;
+            });
 
     public DatabaseManager getDbManager() {
         return dbManager;
@@ -192,7 +205,7 @@ public class SqlEditorPanel extends JPanel {
 
     public SqlEditorPanel(DatabaseManager dbManager, boolean loadSavedDraft, boolean openInitialTab) {
         this.dbManager = dbManager;
-        com.dbtool.core.events.WorkspaceEventBus.shared().subscribe(
+        this.connectionChangedSub = com.dbtool.core.events.WorkspaceEventBus.shared().subscribe(
                 com.dbtool.core.events.ConnectionChangedEvent.class,
                 ev -> {
                     if (ev.getConnectionId() != null && this.dbManager != null && ev.getConnectionId().equals(this.dbManager.getConnectionId())) {
@@ -1592,6 +1605,7 @@ public class SqlEditorPanel extends JPanel {
         }
 
         final String finalSqlToExecute = sql;
+        final int maxRowsToUse = getEffectiveMaxRows();
         statusLabel.setText(isDryRun ? "Running Dry-Run Preview..." : "Running...");
         cancellationMonitor.reset();
         setExecutingState(true);
@@ -1658,7 +1672,7 @@ public class SqlEditorPanel extends JPanel {
                             }
                         } else {
                             try (java.sql.Statement stmt = editorConn.createStatement()) {
-                                int maxRows = getEffectiveMaxRows();
+                                int maxRows = maxRowsToUse;
                                 if (maxRows > 0) {
                                     stmt.setMaxRows(maxRows);
                                 } else {
@@ -2376,12 +2390,14 @@ public class SqlEditorPanel extends JPanel {
             } catch (Exception ignored) {}
             return;
         }
-        java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor().submit(() -> {
-            try {
-                File draftFile = getDraftFile();
-                Files.write(draftFile.toPath(), text.getBytes(StandardCharsets.UTF_8));
-            } catch (Exception ignored) {}
-        });
+        if (!draftSaveExecutor.isShutdown()) {
+            draftSaveExecutor.submit(() -> {
+                try {
+                    File draftFile = getDraftFile();
+                    Files.write(draftFile.toPath(), text.getBytes(StandardCharsets.UTF_8));
+                } catch (Exception ignored) {}
+            });
+        }
     }
 
     private JTable getActiveResultTable() {

@@ -321,8 +321,10 @@ public class RowInspectorDrawer extends JPanel {
         try {
             List<String> setClauses = new ArrayList<>();
             List<Object> setParams = new ArrayList<>();
+            List<String> setCols = new ArrayList<>();
             List<String> whereClauses = new ArrayList<>();
             List<Object> whereParams = new ArrayList<>();
+            List<String> whereCols = new ArrayList<>();
 
             boolean hasPk = fieldRows.stream().anyMatch(r -> r.isPk);
 
@@ -330,6 +332,7 @@ public class RowInspectorDrawer extends JPanel {
                 Object newVal = fr.nullCheck.isSelected() ? null : fr.valueField.getText();
                 setClauses.add(dbManager.quoteColumnName(fr.colName) + " = ?");
                 setParams.add(newVal);
+                setCols.add(fr.colName);
 
                 if (hasPk ? fr.isPk : true) {
                     if (fr.originalValue == null) {
@@ -337,6 +340,7 @@ public class RowInspectorDrawer extends JPanel {
                     } else {
                         whereClauses.add(dbManager.quoteColumnName(fr.colName) + " = ?");
                         whereParams.add(fr.originalValue);
+                        whereCols.add(fr.colName);
                     }
                 }
             }
@@ -345,20 +349,16 @@ public class RowInspectorDrawer extends JPanel {
                     + " SET " + String.join(", ", setClauses)
                     + " WHERE " + String.join(" AND ", whereClauses);
 
-            try (PreparedStatement pstmt = dbManager.connection.prepareStatement(sql)) {
-                int idx = 1;
-                for (Object v : setParams) {
-                    pstmt.setObject(idx++, v);
-                }
-                for (Object w : whereParams) {
-                    pstmt.setObject(idx++, w);
-                }
-                int updated = pstmt.executeUpdate();
-                statusFooterLabel.setText("✅ Saved (" + updated + " row updated)");
-                statusFooterLabel.setForeground(ThemeManager.getSuccessColor());
-                if (onRowUpdated != null) {
-                    onRowUpdated.run();
-                }
+            List<Object> allParams = new ArrayList<>(setParams);
+            allParams.addAll(whereParams);
+            List<String> allCols = new ArrayList<>(setCols);
+            allCols.addAll(whereCols);
+
+            dbManager.executeUpdateForTable(currentTableName, sql, allCols, allParams);
+            statusFooterLabel.setText("✅ Saved (1 row updated)");
+            statusFooterLabel.setForeground(ThemeManager.getSuccessColor());
+            if (onRowUpdated != null) {
+                onRowUpdated.run();
             }
         } catch (Exception ex) {
             JOptionPane.showMessageDialog(this,
