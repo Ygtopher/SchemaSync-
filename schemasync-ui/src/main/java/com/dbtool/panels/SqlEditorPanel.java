@@ -158,6 +158,8 @@ public class SqlEditorPanel extends JPanel {
     private final JPanel editorCardPanel = new JPanel(new CardLayout());
     private JButton closeResultTableBtn;
     private JButton closeAllResultTabsBtn;
+    private JButton toggleResultsBtn;
+    private JSplitPane vertSplit;
 
     public void setOnSchemaModified(Runnable action) {
         this.onSchemaModified = action;
@@ -553,7 +555,18 @@ public class SqlEditorPanel extends JPanel {
             }
         });
 
-        resultTabs.addChangeListener(e -> updateResultTabButtons());
+        toggleResultsBtn = new JButton("▲ Results");
+        toggleResultsBtn.setMargin(new Insets(1, 7, 1, 7));
+        toggleResultsBtn.setToolTipText("Show or minimize the query results pane");
+        toggleResultsBtn.addActionListener(e -> setResultsMinimized(resultTabs.isVisible()));
+
+        resultTabs.setVisible(false);
+        resultTabs.addChangeListener(e -> {
+            updateResultTabButtons();
+            if (resultTabs.getTabCount() == 0 && resultTabs.isVisible()) {
+                setResultsMinimized(true);
+            }
+        });
 
         JPanel statusLeft = new JPanel(new com.dbtool.ui.components.WrapLayout(FlowLayout.LEFT, 4, 2));
         statusLeft.add(statusLabel);
@@ -563,6 +576,7 @@ public class SqlEditorPanel extends JPanel {
         JPanel statusRight = new JPanel(new FlowLayout(FlowLayout.RIGHT, 4, 2));
         statusRight.add(closeResultTableBtn);
         statusRight.add(closeAllResultTabsBtn);
+        statusRight.add(toggleResultsBtn);
 
         JPanel statusPanel = new JPanel(new BorderLayout());
         statusPanel.add(statusLeft, BorderLayout.CENTER);
@@ -618,9 +632,10 @@ public class SqlEditorPanel extends JPanel {
         historyPanel.add(histHeader, BorderLayout.NORTH);
         historyPanel.add(historyScroll, BorderLayout.CENTER);
         historyPanel.add(clearHistBtn, BorderLayout.SOUTH);
+        historyPanel.setVisible(false);
 
-        // Left split: editor top, results bottom
-        JSplitPane vertSplit = new JSplitPane(JSplitPane.VERTICAL_SPLIT, topSection, resultTabs);
+        // Left split: editor top, results bottom (minimized by default until a query runs or user expands it)
+        vertSplit = new JSplitPane(JSplitPane.VERTICAL_SPLIT, topSection, resultTabs);
         vertSplit.setResizeWeight(0.45);
 
         // Main split: vertSplit left, history right
@@ -744,6 +759,8 @@ public class SqlEditorPanel extends JPanel {
             if (!isVisible) {
                 mainSplit.setDividerLocation(0.80);
             }
+            mainSplit.revalidate();
+            mainSplit.repaint();
         });
         historyList.addMouseListener(new java.awt.event.MouseAdapter() {
             public void mouseClicked(java.awt.event.MouseEvent e) {
@@ -1981,7 +1998,25 @@ public class SqlEditorPanel extends JPanel {
         return container;
     }
 
+    private void setResultsMinimized(boolean minimized) {
+        if (resultTabs != null) {
+            resultTabs.setVisible(!minimized);
+        }
+        if (toggleResultsBtn != null) {
+            toggleResultsBtn.setText(minimized ? "▲ Results" : "▼ Minimize");
+            toggleResultsBtn.setToolTipText(minimized ? "Show query results pane" : "Minimize query results pane");
+        }
+        if (vertSplit != null) {
+            if (!minimized) {
+                vertSplit.setDividerLocation(0.45);
+            }
+            vertSplit.revalidate();
+            vertSplit.repaint();
+        }
+    }
+
     private void addResultTab(String title, JComponent content) {
+        setResultsMinimized(false);
         if (resultTabs.getTabCount() >= 10) resultTabs.removeTabAt(0);
         int idx = resultTabs.getTabCount();
         resultTabs.addTab(title, content);

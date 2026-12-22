@@ -1,8 +1,16 @@
 # SchemaSync Changelog & Version History
 
-**Current Version:** 2.4.43  
+**Current Version:** 2.4.44  
 **Author:** NSENGIYUMVA Christophe  
 *Copyright © 2026 NSENGIYUMVA Christophe. All rights reserved.*
+
+---
+
+## [v2.4.44] - 2026-12-22
+
+### Improved
+- **SQL Editor Query History Minimized by Default:** Collapsed the right-hand Query History sidebar by default on startup so the SQL Editor has more workspace, while keeping it toggleable via the sidebar button.
+- **SQL Editor Results Pane Minimize Toggle:** Minimized the bottom results pane by default on startup and added a `Results` / `Minimize` toggle button next to `Close All Tables`. Running a query automatically expands the results pane, and closing all result tabs re-minimizes it.
 
 ---
 
