@@ -53,19 +53,48 @@ jobs:
       shell: pwsh
       run: Compress-Archive -Path release/jpackage/SchemaSync -DestinationPath release/SchemaSync-windows-x64.zip -Force
 
-    - name: Generate SHA-256 Checksums
+    - name: Stage Platform Artifacts
       shell: bash
       run: |
-        mkdir -p release/dist
-        cp release/SchemaSync.jar release/dist/ || true
-        cp release/SchemaSync-patch.jar release/dist/ || true
-        cp release/schemasync-cli.jar release/dist/ || true
-        cp release/SchemaSync.exe release/dist/ || true
-        cp release/SchemaSync-windows-x64.zip release/dist/ || true
-        cp release/*.deb release/dist/ || true
-        cp release/*.rpm release/dist/ || true
+        mkdir -p release/stage
+        if [ "${{ runner.os }}" = "Windows" ]; then
+          cp release/SchemaSync.jar release/stage/ || true
+          cp release/SchemaSync-patch.jar release/stage/ || true
+          cp release/schemasync-cli.jar release/stage/ || true
+          cp release/SchemaSync.exe release/stage/ || true
+          cp release/SchemaSync-windows-x64.zip release/stage/ || true
+        else
+          cp release/*.deb release/stage/ || true
+          cp release/*.rpm release/stage/ || true
+          cp release/jpackage/* release/stage/ || true
+        fi
+
+    - name: Upload Build Artifact
+      uses: actions/upload-artifact@v4
+      with:
+        name: release-assets-${{ matrix.platform }}
+        path: release/stage/*
+        if-no-files-found: warn
+
+  publish-release:
+    needs: build-release
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+
+    - name: Download All Platform Artifacts
+      uses: actions/download-artifact@v4
+      with:
+        pattern: release-assets-*
+        merge-multiple: true
+        path: release/dist
+
+    - name: Generate Unified SHA-256 Checksums
+      shell: bash
+      run: |
         (
           cd release/dist
+          rm -f SHA256SUMS.txt SHA256SUMS.sig
           sha256sum * > SHA256SUMS.txt
           TAG="${GITHUB_REF_NAME}"
           VER="${TAG#v}"
@@ -121,4 +150,3 @@ jobs:
         body_path: release/RELEASE_NOTES.md
         files: |
           release/dist/*
-          release/jpackage/*
