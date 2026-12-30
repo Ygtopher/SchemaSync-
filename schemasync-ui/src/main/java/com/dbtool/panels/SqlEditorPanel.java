@@ -2497,6 +2497,15 @@ public class SqlEditorPanel extends JPanel {
         });
         popup.add(copyCell);
 
+        JMenuItem copyColName = new JMenuItem("Copy Column Name");
+        copyColName.addActionListener(e -> {
+            int c = table.getSelectedColumn();
+            if (c >= 0 && c < table.getColumnCount()) {
+                com.dbtool.util.TableTooltipUtil.copyToClipboard(table.getColumnName(c));
+            }
+        });
+        popup.add(copyColName);
+
         String detectedTable = extractTableNameFromQuery(querySql);
         if (detectedTable != null && !detectedTable.isEmpty()) {
             JMenuItem copyInsert = new JMenuItem("Copy Row as SQL INSERT");

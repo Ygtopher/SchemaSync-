@@ -32,7 +32,7 @@ import com.dbtool.session.SessionManager;
 import com.dbtool.ui.components.SessionTabBar;
 
 public class Main extends JFrame {
-    public static final String APP_VERSION = "2.4.46";
+    public static final String APP_VERSION = "2.4.47";
     private JTabbedPane tabbedPane;
     private com.dbtool.panels.MultiTabContainer<BrowseTab> browseTabContainer;
     private com.dbtool.panels.MultiTabContainer<VisualJoinTab> joinTabContainer;
@@ -177,6 +177,15 @@ public class Main extends JFrame {
                 }
             });
             popupMenu.add(copyItem);
+
+            JMenuItem copyColNameItem = new JMenuItem("Copy Column Name");
+            copyColNameItem.addActionListener(e -> {
+                int col = this.getSelectedColumn();
+                if (col >= 0 && col < this.getColumnCount()) {
+                    com.dbtool.util.TableTooltipUtil.copyToClipboard(this.getColumnName(col));
+                }
+            });
+            popupMenu.add(copyColNameItem);
             
             JMenuItem copyInsertItem = new JMenuItem("Copy Row as SQL INSERT");
             copyInsertItem.addActionListener(e -> {

@@ -1850,10 +1850,18 @@ import java.util.List;
         cascadeItem.addActionListener(e -> openUpdateColumnDialog(true));
         JMenuItem copyItem = new JMenuItem("📋 Copy Selected Data");
         copyItem.addActionListener(e -> ExportUtil.copyToClipboard(joinResultTable));
+        JMenuItem copyColNameItem = new JMenuItem("📋 Copy Column Name");
+        copyColNameItem.addActionListener(e -> {
+            int col = joinResultTable.getSelectedColumn();
+            if (col >= 0 && col < joinResultTable.getColumnCount()) {
+                com.dbtool.util.TableTooltipUtil.copyToClipboard(joinResultTable.getColumnName(col));
+            }
+        });
         popup.add(updateItem);
         popup.add(cascadeItem);
         popup.addSeparator();
         popup.add(copyItem);
+        popup.add(copyColNameItem);
 
         joinResultTable.addMouseListener(new MouseAdapter() {
             private void maybeShow(MouseEvent e) {

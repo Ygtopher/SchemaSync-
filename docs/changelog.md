@@ -1,8 +1,15 @@
 # SchemaSync Changelog & Version History
 
-**Current Version:** 2.4.46  
+**Current Version:** 2.4.47  
 **Author:** NSENGIYUMVA Christophe  
 *Copyright © 2026 NSENGIYUMVA Christophe. All rights reserved.*
+
+---
+
+## [v2.4.47] - 2026-12-30
+
+### Added
+- **Copy Column Name in Field Grid:** Added right-click context menu actions on column headers (`Copy Column Name` and `Copy All Column Names`) and grid cells (`Copy Column Name`) across Browse & Search, Visual Join Builder, SQL Editor results, and Table Compare.
 
 ---
 
