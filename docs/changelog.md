@@ -1,8 +1,15 @@
 # SchemaSync Changelog & Version History
 
-**Current Version:** 2.4.50  
+**Current Version:** 2.4.51  
 **Author:** NSENGIYUMVA Christophe  
 *Copyright © 2026 NSENGIYUMVA Christophe. All rights reserved.*
+
+---
+
+## [v2.4.51] - 2026-12-30
+
+### Fixed
+- **1-Click Update SHA-256 Verification:** Fixed a race condition in the GitHub Actions release pipeline where parallel OS runners overwrote `SHA256SUMS.txt` and shared JARs out of order, causing `SHA-256 verification failed` during 1-Click Update. All platform assets are now staged and hashed together in a single `publish-release` job.
 
 ---
 
