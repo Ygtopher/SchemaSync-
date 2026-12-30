@@ -1,8 +1,16 @@
 # SchemaSync Changelog & Version History
 
-**Current Version:** 2.4.47  
+**Current Version:** 2.4.48  
 **Author:** NSENGIYUMVA Christophe  
 *Copyright © 2026 NSENGIYUMVA Christophe. All rights reserved.*
+
+---
+
+## [v2.4.48] - 2026-12-30
+
+### Fixed
+- **Crash Recovery Ping & Database Reconnection:** Added a TCP reachability ping before reconnecting to PostgreSQL or MySQL during workspace restore, with clear unreachable/VPN error messages, tiered saved-password lookup across databases on the same server, an interactive password prompt fallback when no saved password exists, and proper `SessionManager` activation so the top connection badge updates immediately.
+- **Recovery Dialog Layout:** Fixed the collapsed SQL Query Preview box height and improved `Restore Workspace` button contrast in dark mode.
 
 ---
 

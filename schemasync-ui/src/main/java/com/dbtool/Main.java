@@ -32,7 +32,7 @@ import com.dbtool.session.SessionManager;
 import com.dbtool.ui.components.SessionTabBar;
 
 public class Main extends JFrame {
-    public static final String APP_VERSION = "2.4.47";
+    public static final String APP_VERSION = "2.4.48";
     private JTabbedPane tabbedPane;
     private com.dbtool.panels.MultiTabContainer<BrowseTab> browseTabContainer;
     private com.dbtool.panels.MultiTabContainer<VisualJoinTab> joinTabContainer;
@@ -2632,26 +2632,86 @@ public class Main extends JFrame {
                     } else if ("ACCESS".equalsIgnoreCase(connType) && filePath != null) {
                         dbManager.connect(filePath);
                         dbReconnected = true;
-                    } else if ("MYSQL".equalsIgnoreCase(connType) && snapshot.connection.host != null) {
-                        String restoredPass = dbManager.resolveSavedPassword("MYSQL", snapshot.connection.host, snapshot.connection.port, snapshot.connection.dbName, snapshot.connection.user);
-                        if (restoredPass != null) {
-                            dbManager.connectMySQL(snapshot.connection.host, snapshot.connection.port, snapshot.connection.dbName, snapshot.connection.user, restoredPass);
-                            dbReconnected = true;
+                    } else if ("MYSQL".equalsIgnoreCase(connType) || "POSTGRES".equalsIgnoreCase(connType)) {
+                        String host = snapshot.connection.host;
+                        String defaultPort = "MYSQL".equalsIgnoreCase(connType) ? "3306" : "5432";
+                        String port = (snapshot.connection.port != null && !snapshot.connection.port.trim().isEmpty())
+                                ? snapshot.connection.port.trim() : defaultPort;
+                        String dbName = snapshot.connection.dbName;
+                        String user = snapshot.connection.user;
+
+                        if (host != null && !host.trim().isEmpty()) {
+                            int portNum = Integer.parseInt(port);
+                            SwingUtilities.invokeLater(() -> {
+                                statusLabel.setText("Pinging " + host + ":" + portNum + "...");
+                                statusLabel.setForeground(new java.awt.Color(59, 130, 246));
+                            });
+                            long pingStart = System.currentTimeMillis();
+                            try (java.net.Socket pingSock = new java.net.Socket()) {
+                                pingSock.connect(new java.net.InetSocketAddress(host.trim(), portNum), 3500);
+                            } catch (Exception pingEx) {
+                                throw new Exception("Host " + host + ":" + portNum + " is unreachable (ping failed: " + pingEx.getMessage() + "). Check your network or VPN connection.");
+                            }
+                            long pingMs = System.currentTimeMillis() - pingStart;
+                            SwingUtilities.invokeLater(() -> {
+                                statusLabel.setText("Ping OK (" + pingMs + " ms). Connecting to " + (dbName != null ? dbName : host) + "...");
+                                statusLabel.setForeground(new java.awt.Color(59, 130, 246));
+                            });
                         }
-                    } else if ("POSTGRES".equalsIgnoreCase(connType)) {
-                        String restoredPass = dbManager.resolveSavedPassword("POSTGRES", snapshot.connection.host, snapshot.connection.port, snapshot.connection.dbName, snapshot.connection.user);
-                        if (filePath != null && !filePath.isEmpty() && (filePath.toLowerCase().endsWith(".sql") || filePath.toLowerCase().endsWith(".sql.gz"))) {
-                            dbManager.connectPostgres(filePath,
-                                    snapshot.connection.host != null ? snapshot.connection.host : "localhost",
-                                    snapshot.connection.port != null ? snapshot.connection.port : "5432",
-                                    snapshot.connection.user != null ? snapshot.connection.user : "postgres",
-                                    restoredPass != null ? restoredPass : "postgres",
-                                    snapshot.connection.dbName != null ? snapshot.connection.dbName : "analyzer_db");
-                            dbReconnected = true;
-                        } else if (snapshot.connection.host != null && restoredPass != null) {
-                            dbManager.connectExistingPostgres(snapshot.connection.host, snapshot.connection.port, snapshot.connection.dbName, snapshot.connection.user, restoredPass);
-                            dbReconnected = true;
+
+                        String restoredPass = dbManager.resolveSavedPassword(connType, host, port, dbName, user);
+                        if (restoredPass == null && host != null && !host.trim().isEmpty()) {
+                            final String[] promptedPass = new String[1];
+                            try {
+                                SwingUtilities.invokeAndWait(() -> {
+                                    JPasswordField pf = new JPasswordField();
+                                    int opt = JOptionPane.showConfirmDialog(
+                                            Main.this,
+                                            new Object[]{
+                                                    "Host " + host + ":" + port + " is reachable, but no saved password was found for "
+                                                            + (user != null ? user : "user") + (dbName != null ? " / " + dbName : "") + ".",
+                                                    "Enter password to reconnect:"
+                                            , pf},
+                                            "Database Password Required",
+                                            JOptionPane.OK_CANCEL_OPTION,
+                                            JOptionPane.QUESTION_MESSAGE);
+                                    if (opt == JOptionPane.OK_OPTION) {
+                                        promptedPass[0] = new String(pf.getPassword());
+                                    }
+                                });
+                            } catch (Exception ignored) {}
+                            restoredPass = promptedPass[0];
                         }
+
+                        if ("MYSQL".equalsIgnoreCase(connType)) {
+                            if (host == null || host.trim().isEmpty()) {
+                                errorMsg = "Saved snapshot is missing MySQL host.";
+                            } else if (restoredPass == null) {
+                                errorMsg = "No saved password found for " + (user != null ? user : "user") + "@" + host + ":" + port + ".";
+                            } else {
+                                dbManager.connectMySQL(host, port, dbName, user, restoredPass);
+                                dbReconnected = true;
+                            }
+                        } else {
+                            if (filePath != null && !filePath.isEmpty() && (filePath.toLowerCase().endsWith(".sql") || filePath.toLowerCase().endsWith(".sql.gz"))) {
+                                dbManager.connectPostgres(filePath,
+                                        host != null ? host : "localhost",
+                                        port,
+                                        user != null ? user : "postgres",
+                                        restoredPass != null ? restoredPass : "postgres",
+                                        dbName != null ? dbName : "analyzer_db");
+                                dbReconnected = true;
+                            } else if (host == null || host.trim().isEmpty()) {
+                                errorMsg = "Saved snapshot is missing PostgreSQL host.";
+                            } else if (restoredPass == null) {
+                                errorMsg = "No saved password found for " + (user != null ? user : "user") + "@" + host + ":" + port + ".";
+                            } else {
+                                dbManager.connectExistingPostgres(host, port, dbName, user, restoredPass);
+                                dbReconnected = true;
+                            }
+                        }
+                    } else {
+                        errorMsg = "Unsupported connection type in snapshot: " + connType;
                     }
 
                     if (dbReconnected) {
@@ -2673,13 +2733,20 @@ public class Main extends JFrame {
             SwingUtilities.invokeLater(() -> {
                 // 1. Update Connection UI
                 if (finalReconnected) {
+                    String sessionName = dbManager.isSandbox()
+                            ? "Sandbox"
+                            : (dbManager.getLastDbName() != null ? dbManager.getLastDbName() : "Database");
+                    String sessionType = dbManager.getLastType() != null ? dbManager.getLastType() : "POSTGRESQL";
+                    DatabaseSession session = SessionManager.getInstance().registerSession(sessionName, sessionType, dbManager);
+                    activateSession(session);
+
                     String title = dbManager.isSandbox()
                             ? "Database: Sandbox (In-Memory)"
-                            : "Connected: " + (dbManager.getLastDbName() != null ? dbManager.getLastDbName() : "Database");
+                            : "Connected: " + sessionName;
                     statusLabel.setText(title);
                     statusLabel.setForeground(new java.awt.Color(0, 150, 0));
-                    connectExistingBtn.setVisible(false);
-                    loadDbButton.setVisible(false);
+                    connectExistingBtn.setVisible(true);
+                    loadDbButton.setVisible(true);
                     disconnectDbButton.setVisible(true);
                     exportDbBtn.setVisible(true);
                     populateTablesUI();

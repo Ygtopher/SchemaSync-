@@ -1640,20 +1640,37 @@ public class DatabaseManager {
                 int dot = key.indexOf('.');
                 if (dot > 0) names.add(key.substring(0, dot));
             }
+            String userFallbackPass = null;
+            String hostFallbackPass = null;
             for (String name : names) {
                 String pHost = props.getProperty(name + ".host", "");
                 String pPort = props.getProperty(name + ".port", "");
                 String pDb = props.getProperty(name + ".db", "");
                 String pUser = props.getProperty(name + ".user", "");
                 String pType = props.getProperty(name + ".type", "");
-                if ((host == null || host.equalsIgnoreCase(pHost))
-                        && (port == null || port.isEmpty() || port.equals(pPort))
-                        && (dbName == null || dbName.isEmpty() || dbName.equalsIgnoreCase(pDb))
-                        && (user == null || user.equals(pUser))
-                        && (type == null || pType.isEmpty() || pType.toUpperCase().contains(type.toUpperCase()))) {
-                    return props.getProperty(name + ".pass");
+                String pPass = props.getProperty(name + ".pass");
+                if (pPass == null) continue;
+
+                boolean hostMatch = (host == null || host.equalsIgnoreCase(pHost));
+                boolean portMatch = (port == null || port.isEmpty() || pPort.isEmpty() || port.equals(pPort));
+                boolean typeMatch = (type == null || pType.isEmpty() || pType.toUpperCase().contains(type.toUpperCase()));
+                if (!hostMatch || !portMatch || !typeMatch) continue;
+
+                boolean dbMatch = (dbName == null || dbName.isEmpty() || dbName.equalsIgnoreCase(pDb));
+                boolean userMatch = (user == null || user.isEmpty() || user.equals(pUser));
+
+                if (dbMatch && userMatch) {
+                    return pPass;
+                }
+                if (userMatch && userFallbackPass == null) {
+                    userFallbackPass = pPass;
+                }
+                if (hostFallbackPass == null) {
+                    hostFallbackPass = pPass;
                 }
             }
+            if (userFallbackPass != null) return userFallbackPass;
+            if (hostFallbackPass != null) return hostFallbackPass;
         } catch (Exception ignored) {}
         return null;
     }

@@ -28,7 +28,8 @@ public class RecoveryDialog extends JDialog {
     public RecoveryDialog(Frame parent, SessionSnapshot snapshot, boolean isManualRestore) {
         super(parent, isManualRestore ? "💾 Workspace Snapshot Viewer & Restore" : "Crash Recovery - Unsaved Session Detected", true);
         setLayout(new BorderLayout(12, 12));
-        setSize(580, 500);
+        boolean hasSqlPreview = snapshot.sqlEditor != null && snapshot.sqlEditor.queryText != null && !snapshot.sqlEditor.queryText.trim().isEmpty();
+        setSize(580, hasSqlPreview ? 560 : 440);
         setLocationRelativeTo(parent);
 
         JPanel mainPanel = new JPanel();
@@ -143,14 +144,19 @@ public class RecoveryDialog extends JDialog {
         mainPanel.add(Box.createVerticalStrut(10));
 
         // SQL Snippet preview area if available
-        if (snapshot.sqlEditor != null && snapshot.sqlEditor.queryText != null && !snapshot.sqlEditor.queryText.trim().isEmpty()) {
+        if (hasSqlPreview) {
             JPanel snippetP = new JPanel(new BorderLayout(4, 4));
             snippetP.setBorder(BorderFactory.createTitledBorder("SQL Query Preview"));
             JTextArea previewArea = new JTextArea(snapshot.sqlEditor.queryText);
             previewArea.setRows(5);
             previewArea.setEditable(false);
             previewArea.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 12));
-            snippetP.add(new JScrollPane(previewArea), BorderLayout.CENTER);
+            JScrollPane previewScroll = new JScrollPane(previewArea);
+            previewScroll.setPreferredSize(new Dimension(520, 110));
+            previewScroll.setMinimumSize(new Dimension(400, 90));
+            snippetP.add(previewScroll, BorderLayout.CENTER);
+            snippetP.setPreferredSize(new Dimension(540, 135));
+            snippetP.setMinimumSize(new Dimension(400, 110));
             mainPanel.add(snippetP);
         }
 
@@ -192,7 +198,7 @@ public class RecoveryDialog extends JDialog {
 
         JButton restoreBtn = new JButton("⚡ Restore Workspace");
         restoreBtn.setFont(restoreBtn.getFont().deriveFont(Font.BOLD));
-        restoreBtn.setForeground(new Color(0, 140, 0));
+        restoreBtn.setForeground(com.dbtool.util.ThemeManager.isDarkMode() ? new Color(74, 222, 128) : new Color(0, 140, 0));
         restoreBtn.addActionListener(e -> {
             choice = RecoveryChoice.RESTORE;
             dispose();
