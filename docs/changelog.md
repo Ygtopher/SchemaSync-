@@ -1,8 +1,15 @@
 # SchemaSync Changelog & Version History
 
-**Current Version:** 2.4.45  
+**Current Version:** 2.4.46  
 **Author:** NSENGIYUMVA Christophe  
 *Copyright © 2026 NSENGIYUMVA Christophe. All rights reserved.*
+
+---
+
+## [v2.4.46] - 2026-12-30
+
+### Fixed
+- **Visual Join Grid Inline Update on Joined Tables:** Fixed `column does not exist` errors when updating bare (unprefixed) columns in multi-table Visual Join results (such as PostgreSQL queries returning columns from multiple joined tables). Added `resolveColumnTarget(...)` and strict per-table `WHERE` column filtering in `UpdatableTable.setValueAt` and `VisualJoinTabPanel.extractRowsForTable`.
 
 ---
 

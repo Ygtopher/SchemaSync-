@@ -32,7 +32,7 @@ import com.dbtool.session.SessionManager;
 import com.dbtool.ui.components.SessionTabBar;
 
 public class Main extends JFrame {
-    public static final String APP_VERSION = "2.4.45";
+    public static final String APP_VERSION = "2.4.46";
     private JTabbedPane tabbedPane;
     private com.dbtool.panels.MultiTabContainer<BrowseTab> browseTabContainer;
     private com.dbtool.panels.MultiTabContainer<VisualJoinTab> joinTabContainer;
@@ -104,17 +104,25 @@ public class Main extends JFrame {
         public class UpdatableTable extends JTable {
         private java.util.function.Supplier<String> tableNameSupplier;
         private java.util.function.Function<String, String> tableAliasResolver;
+        private java.util.function.Function<String, String[]> columnTargetResolver;
         private final java.util.Map<String, java.util.Vector<String>> fkOptionsCache = new java.util.concurrent.ConcurrentHashMap<>();
 
         public UpdatableTable(java.util.function.Supplier<String> tableNameSupplier) {
-            this(tableNameSupplier, null);
+            this(tableNameSupplier, null, null);
         }
 
         public UpdatableTable(java.util.function.Supplier<String> tableNameSupplier,
                               java.util.function.Function<String, String> tableAliasResolver) {
+            this(tableNameSupplier, tableAliasResolver, null);
+        }
+
+        public UpdatableTable(java.util.function.Supplier<String> tableNameSupplier,
+                              java.util.function.Function<String, String> tableAliasResolver,
+                              java.util.function.Function<String, String[]> columnTargetResolver) {
             super();
             this.tableNameSupplier = tableNameSupplier;
             this.tableAliasResolver = tableAliasResolver;
+            this.columnTargetResolver = columnTargetResolver;
             this.setAutoResizeMode(JTable.AUTO_RESIZE_OFF);
             this.setShowGrid(true);
             this.setShowHorizontalLines(true);
@@ -513,6 +521,12 @@ public class Main extends JFrame {
                     actualTable = parts[0];
                     actualCol = parts[1];
                 }
+            } else if (columnTargetResolver != null) {
+                String[] resolved = columnTargetResolver.apply(colName);
+                if (resolved != null && resolved.length == 2 && resolved[0] != null && resolved[1] != null) {
+                    actualTable = resolved[0];
+                    actualCol = resolved[1];
+                }
             }
             final String rawTableOrAlias = actualTable;
             if (tableAliasResolver != null && actualTable != null) {
@@ -532,6 +546,14 @@ public class Main extends JFrame {
                 params.add(aValue);
                 paramCols.add(actualCol);
 
+                java.util.Set<String> validTableCols = new java.util.HashSet<>();
+                List<String> rawTableCols = dbManager.getColumnNames(actualTable);
+                if (rawTableCols != null) {
+                    for (String tc : rawTableCols) {
+                        if (tc != null) validTableCols.add(tc.toLowerCase(java.util.Locale.ROOT));
+                    }
+                }
+
                 List<String> pks = dbManager.getPrimaryKeys(actualTable);
                 List<Integer> pkIndices = new ArrayList<>();
                 List<String> matchedPks = new ArrayList<>();
@@ -544,9 +566,16 @@ public class Main extends JFrame {
                             String[] parts = currentHeader.split("\\.", 2);
                             curPrefix = parts[0];
                             curCol = parts[1];
+                        } else if (columnTargetResolver != null) {
+                            String[] resolved = columnTargetResolver.apply(currentHeader);
+                            if (resolved != null && resolved.length == 2 && resolved[0] != null && resolved[1] != null) {
+                                curPrefix = resolved[0];
+                                curCol = resolved[1];
+                            }
                         }
                         boolean sameTable = curPrefix.equalsIgnoreCase(rawTableOrAlias) || curPrefix.equalsIgnoreCase(actualTable);
-                        if (sameTable && curCol.equalsIgnoreCase(pk)) {
+                        if (sameTable && curCol.equalsIgnoreCase(pk)
+                                && (validTableCols.isEmpty() || validTableCols.contains(curCol.toLowerCase(java.util.Locale.ROOT)))) {
                             pkIndices.add(c);
                             matchedPks.add(curCol);
                             break;
@@ -578,8 +607,15 @@ public class Main extends JFrame {
                             String[] parts = currentHeader.split("\\.", 2);
                             curTable = parts[0];
                             curCol = parts[1];
+                        } else if (columnTargetResolver != null) {
+                            String[] resolved = columnTargetResolver.apply(currentHeader);
+                            if (resolved != null && resolved.length == 2 && resolved[0] != null && resolved[1] != null) {
+                                curTable = resolved[0];
+                                curCol = resolved[1];
+                            }
                         }
                         if (!curTable.equalsIgnoreCase(rawTableOrAlias) && !curTable.equalsIgnoreCase(actualTable)) continue;
+                        if (!validTableCols.isEmpty() && !validTableCols.contains(curCol.toLowerCase(java.util.Locale.ROOT))) continue;
                         
                         if (!first) sql.append(" AND ");
                         first = false;

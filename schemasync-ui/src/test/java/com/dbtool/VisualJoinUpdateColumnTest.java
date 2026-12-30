@@ -44,6 +44,18 @@ public class VisualJoinUpdateColumnTest {
                     assertEquals(10, extracted.get(0).get("id"));
                     assertEquals("Engineering", extracted.get(0).get("name"));
                     assertFalse(extracted.get(0).containsKey("full_name"));
+
+                    // Bare column headers (no table prefix, as returned by PostgreSQL JDBC ResultSetMetaData)
+                    panel.loadFromSql("SELECT employees.id, employees.full_name, d.name FROM employees JOIN departments d ON employees.dept_id = d.id");
+                    DefaultTableModel bareModel = new DefaultTableModel(
+                            new Object[][]{{1, "Alice", "Engineering"}},
+                            new String[]{"id", "full_name", "name"}
+                    );
+                    panel.getJoinResultTable().setModel(bareModel);
+                    String[] resolvedName = panel.resolveColumnTarget("name");
+                    assertNotNull(resolvedName);
+                    assertEquals("departments", resolvedName[0].toLowerCase());
+                    assertEquals("name", resolvedName[1].toLowerCase());
                 } finally {
                     main.dispose();
                 }

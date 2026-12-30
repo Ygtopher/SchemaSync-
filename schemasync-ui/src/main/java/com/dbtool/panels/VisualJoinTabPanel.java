@@ -1679,7 +1679,10 @@ import java.util.List;
 
     public VisualJoinTabPanel(Main mainFrame) {
         this.mainFrame = mainFrame;
-        this.joinResultTable = mainFrame.new UpdatableTable(() -> (String) baseTableDropdown.getSelectedItem(), this::resolveRealTableName);
+        this.joinResultTable = mainFrame.new UpdatableTable(
+                () -> (String) baseTableDropdown.getSelectedItem(),
+                this::resolveRealTableName,
+                this::resolveColumnTarget);
             setLayout(new BorderLayout());
             add(createJoinPanel(), BorderLayout.CENTER);
         }
@@ -2021,11 +2024,49 @@ import java.util.List;
         return joinResultTable;
     }
 
+    public String[] resolveColumnTarget(String headerOrLabel) {
+        if (headerOrLabel == null || headerOrLabel.trim().isEmpty()) return null;
+        String cleanLabel = headerOrLabel.trim();
+
+        // 1. Check explicit SELECT expressions (including "alias.col AS label")
+        for (String sel : joinSelectedColumns) {
+            if (sel == null) continue;
+            String[] asParts = sel.trim().split("(?i)\\s+AS\\s+", 2);
+            String expr = asParts[0].trim();
+            String label = asParts.length == 2 ? asParts[1].trim()
+                    : (expr.contains(".") ? expr.split("\\.", 2)[1].trim() : expr);
+            if (label.equalsIgnoreCase(cleanLabel) && expr.contains(".")) {
+                String[] parts = expr.split("\\.", 2);
+                String realTbl = resolveRealTableName(parts[0].trim());
+                return new String[]{realTbl, parts[1].trim()};
+            }
+        }
+
+        // 2. Fallback: match against columns of tables currently in the join
+        for (String tblOrAlias : getAllJoinTables()) {
+            String realTbl = resolveRealTableName(tblOrAlias);
+            List<String> cols = mainFrame.getDbManager().getColumnNames(realTbl);
+            if (cols != null) {
+                for (String c : cols) {
+                    if (c.equalsIgnoreCase(cleanLabel)) {
+                        return new String[]{realTbl, c};
+                    }
+                }
+            }
+        }
+        return null;
+    }
+
     public List<Map<String, Object>> extractRowsForTable(String targetAlias, String realTable, int[] viewRows) {
         DefaultTableModel model = (DefaultTableModel) joinResultTable.getModel();
         int colCount = model.getColumnCount();
         List<Integer> matchingCols = new ArrayList<>();
         List<String> matchingColNames = new ArrayList<>();
+        Set<String> realTableCols = new HashSet<>();
+        List<String> dbCols = mainFrame.getDbManager().getColumnNames(realTable);
+        if (dbCols != null) {
+            for (String dc : dbCols) realTableCols.add(dc.toLowerCase(java.util.Locale.ROOT));
+        }
 
         for (int c = 0; c < colCount; c++) {
             String header = model.getColumnName(c);
@@ -2036,9 +2077,16 @@ import java.util.List;
                     matchingCols.add(c);
                     matchingColNames.add(parts[1]);
                 }
-            } else if (targetAlias.equalsIgnoreCase(getEffectiveBaseAlias()) || realTable.equalsIgnoreCase((String) baseTableDropdown.getSelectedItem())) {
-                matchingCols.add(c);
-                matchingColNames.add(header);
+            } else {
+                String[] resolved = resolveColumnTarget(header);
+                if (resolved != null && resolved[0].equalsIgnoreCase(realTable)) {
+                    matchingCols.add(c);
+                    matchingColNames.add(resolved[1]);
+                } else if ((targetAlias.equalsIgnoreCase(getEffectiveBaseAlias()) || realTable.equalsIgnoreCase((String) baseTableDropdown.getSelectedItem()))
+                        && (realTableCols.isEmpty() || realTableCols.contains(header.toLowerCase(java.util.Locale.ROOT)))) {
+                    matchingCols.add(c);
+                    matchingColNames.add(header);
+                }
             }
         }
 
