@@ -32,7 +32,7 @@ import com.dbtool.session.SessionManager;
 import com.dbtool.ui.components.SessionTabBar;
 
 public class Main extends JFrame {
-    public static final String APP_VERSION = "2.4.44";
+    public static final String APP_VERSION = "2.4.45";
     private JTabbedPane tabbedPane;
     private com.dbtool.panels.MultiTabContainer<BrowseTab> browseTabContainer;
     private com.dbtool.panels.MultiTabContainer<VisualJoinTab> joinTabContainer;
@@ -103,11 +103,18 @@ public class Main extends JFrame {
 
         public class UpdatableTable extends JTable {
         private java.util.function.Supplier<String> tableNameSupplier;
+        private java.util.function.Function<String, String> tableAliasResolver;
         private final java.util.Map<String, java.util.Vector<String>> fkOptionsCache = new java.util.concurrent.ConcurrentHashMap<>();
 
         public UpdatableTable(java.util.function.Supplier<String> tableNameSupplier) {
+            this(tableNameSupplier, null);
+        }
+
+        public UpdatableTable(java.util.function.Supplier<String> tableNameSupplier,
+                              java.util.function.Function<String, String> tableAliasResolver) {
             super();
             this.tableNameSupplier = tableNameSupplier;
+            this.tableAliasResolver = tableAliasResolver;
             this.setAutoResizeMode(JTable.AUTO_RESIZE_OFF);
             this.setShowGrid(true);
             this.setShowHorizontalLines(true);
@@ -341,11 +348,14 @@ public class Main extends JFrame {
             String actualTable = tableName;
             String actualCol = colName;
             if (colName.contains(".")) {
-                String[] parts = colName.split("\\.");
+                String[] parts = colName.split("\\.", 2);
                 if (parts.length == 2) {
                     actualTable = parts[0];
                     actualCol = parts[1];
                 }
+            }
+            if (tableAliasResolver != null && actualTable != null) {
+                actualTable = tableAliasResolver.apply(actualTable);
             }
             
             // 1. Check for Foreign Key (non-blocking cache lookup on EDT)
@@ -498,11 +508,15 @@ public class Main extends JFrame {
             String actualTable = tableName;
             String actualCol = colName;
             if (colName.contains(".")) {
-                String[] parts = colName.split("\\.");
+                String[] parts = colName.split("\\.", 2);
                 if (parts.length == 2) {
                     actualTable = parts[0];
                     actualCol = parts[1];
                 }
+            }
+            final String rawTableOrAlias = actualTable;
+            if (tableAliasResolver != null && actualTable != null) {
+                actualTable = tableAliasResolver.apply(actualTable);
             }
             
             int confirm = JOptionPane.showConfirmDialog(this,
@@ -524,8 +538,15 @@ public class Main extends JFrame {
                 for (String pk : pks) {
                     for (int c = 0; c < getColumnCount(); c++) {
                         String currentHeader = getColumnName(c);
-                        String curCol = currentHeader.contains(".") ? currentHeader.split("\\.", 2)[1] : currentHeader;
-                        if (curCol.equalsIgnoreCase(pk)) {
+                        String curPrefix = tableName;
+                        String curCol = currentHeader;
+                        if (currentHeader.contains(".")) {
+                            String[] parts = currentHeader.split("\\.", 2);
+                            curPrefix = parts[0];
+                            curCol = parts[1];
+                        }
+                        boolean sameTable = curPrefix.equalsIgnoreCase(rawTableOrAlias) || curPrefix.equalsIgnoreCase(actualTable);
+                        if (sameTable && curCol.equalsIgnoreCase(pk)) {
                             pkIndices.add(c);
                             matchedPks.add(curCol);
                             break;
@@ -558,7 +579,7 @@ public class Main extends JFrame {
                             curTable = parts[0];
                             curCol = parts[1];
                         }
-                        if (!curTable.equals(actualTable)) continue;
+                        if (!curTable.equalsIgnoreCase(rawTableOrAlias) && !curTable.equalsIgnoreCase(actualTable)) continue;
                         
                         if (!first) sql.append(" AND ");
                         first = false;

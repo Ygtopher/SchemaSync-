@@ -256,6 +256,12 @@ import java.util.List;
             tbActions.add(copyDataBtn);
             tbActions.add(copySqlBtn);
 
+            JButton updateColBtn = new JButton("✏️ Update Column");
+            updateColBtn.setToolTipText("Update a column value for selected or all rows in the joined result");
+            updateColBtn.addActionListener(e -> openUpdateColumnDialog(false));
+            tbActions.addSeparator();
+            tbActions.add(updateColBtn);
+
             JButton loadSqlBtn = new JButton("📥 Load SQL");
             loadSqlBtn.setToolTipText("Load or paste a SELECT query with JOIN into Visual Join Builder");
             loadSqlBtn.addActionListener(e -> {
@@ -329,6 +335,7 @@ import java.util.List;
             joinResultTable.setAutoResizeMode(JTable.AUTO_RESIZE_OFF);
             joinResultTable.setAutoCreateRowSorter(true);
             com.dbtool.util.TableTooltipUtil.attachHeaderTooltips(joinResultTable);
+            attachResultTableContextMenu();
             JScrollPane joinResultScroll = new JScrollPane(joinResultTable);
             com.dbtool.util.TableRowUtilities.addRowNumbers(joinResultTable, joinResultScroll);
 
@@ -1672,7 +1679,7 @@ import java.util.List;
 
     public VisualJoinTabPanel(Main mainFrame) {
         this.mainFrame = mainFrame;
-        this.joinResultTable = mainFrame.new UpdatableTable(() -> (String) baseTableDropdown.getSelectedItem());
+        this.joinResultTable = mainFrame.new UpdatableTable(() -> (String) baseTableDropdown.getSelectedItem(), this::resolveRealTableName);
             setLayout(new BorderLayout());
             add(createJoinPanel(), BorderLayout.CENTER);
         }
@@ -1831,4 +1838,296 @@ import java.util.List;
             joinWindowFuncContainer.revalidate();
             joinWindowFuncContainer.repaint();
         }
+
+    private void attachResultTableContextMenu() {
+        JPopupMenu popup = new JPopupMenu();
+        JMenuItem updateItem = new JMenuItem("✏️ Update Column...");
+        updateItem.addActionListener(e -> openUpdateColumnDialog(false));
+        JMenuItem cascadeItem = new JMenuItem("⚡ Cascade Update Column...");
+        cascadeItem.addActionListener(e -> openUpdateColumnDialog(true));
+        JMenuItem copyItem = new JMenuItem("📋 Copy Selected Data");
+        copyItem.addActionListener(e -> ExportUtil.copyToClipboard(joinResultTable));
+        popup.add(updateItem);
+        popup.add(cascadeItem);
+        popup.addSeparator();
+        popup.add(copyItem);
+
+        joinResultTable.addMouseListener(new MouseAdapter() {
+            private void maybeShow(MouseEvent e) {
+                if (e.isPopupTrigger()) {
+                    int r = joinResultTable.rowAtPoint(e.getPoint());
+                    int c = joinResultTable.columnAtPoint(e.getPoint());
+                    if (r >= 0 && !joinResultTable.isRowSelected(r)) {
+                        joinResultTable.setRowSelectionInterval(r, r);
+                    }
+                    if (c >= 0) {
+                        joinResultTable.setColumnSelectionInterval(c, c);
+                    }
+                    popup.show(e.getComponent(), e.getX(), e.getY());
+                }
+            }
+            @Override public void mousePressed(MouseEvent e) { maybeShow(e); }
+            @Override public void mouseReleased(MouseEvent e) { maybeShow(e); }
+        });
+    }
+
+    public void openUpdateColumnDialog(boolean defaultCascade) {
+        if (mainFrame.getDbManager() == null || mainFrame.getDbManager().connection == null) {
+            JOptionPane.showMessageDialog(this, "Connect to a database first.", "Not Connected", JOptionPane.WARNING_MESSAGE);
+            return;
+        }
+        if (joinResultTable.getRowCount() == 0) {
+            JOptionPane.showMessageDialog(this, "Please run the Visual Join query first so there are rows to update.", "No Rows Loaded", JOptionPane.INFORMATION_MESSAGE);
+            return;
+        }
+        List<String> joinTables = getAllJoinTables();
+        if (joinTables.isEmpty()) {
+            JOptionPane.showMessageDialog(this, "No base or joined tables selected.", "Warning", JOptionPane.WARNING_MESSAGE);
+            return;
+        }
+
+        // Infer default table & column from selected cell in result grid
+        String defaultTableAlias = joinTables.get(0);
+        String defaultCol = null;
+        int selColView = joinResultTable.getSelectedColumn();
+        if (selColView >= 0) {
+            String header = joinResultTable.getColumnName(selColView);
+            if (header != null && header.contains(".")) {
+                String[] parts = header.split("\\.", 2);
+                if (joinTables.contains(parts[0])) {
+                    defaultTableAlias = parts[0];
+                }
+                defaultCol = parts[1];
+            } else {
+                defaultCol = header;
+            }
+        }
+
+        JComboBox<String> tableCombo = new JComboBox<>(joinTables.toArray(new String[0]));
+        tableCombo.setSelectedItem(defaultTableAlias);
+
+        com.dbtool.ui.components.SearchableComboBox<String> colCombo = new com.dbtool.ui.components.SearchableComboBox<>();
+        Runnable reloadCols = () -> {
+            String alias = (String) tableCombo.getSelectedItem();
+            String realTbl = resolveRealTableName(alias);
+            List<String> cols = mainFrame.getDbManager().getColumnNames(realTbl);
+            Object cur = colCombo.getSelectedItem();
+            colCombo.setAllItems(cols);
+            if (cur != null && cols.contains(cur.toString())) {
+                colCombo.setSelectedItem(cur);
+            } else if (!cols.isEmpty()) {
+                colCombo.setSelectedIndex(0);
+            }
+        };
+        reloadCols.run();
+        if (defaultCol != null) {
+            String realDefault = resolveRealTableName(defaultTableAlias);
+            List<String> cols = mainFrame.getDbManager().getColumnNames(realDefault);
+            if (cols.contains(defaultCol)) {
+                colCombo.setSelectedItem(defaultCol);
+            }
+        }
+        tableCombo.addActionListener(e -> reloadCols.run());
+
+        JTextField valueField = new JTextField(22);
+        JCheckBox nullCheck = new JCheckBox("Set NULL");
+        nullCheck.addActionListener(e -> valueField.setEnabled(!nullCheck.isSelected()));
+
+        int selCount = joinResultTable.getSelectedRowCount();
+        int totalCount = joinResultTable.getRowCount();
+        JRadioButton selectedOnlyRadio = new JRadioButton("Selected row(s) only (" + selCount + ")", selCount > 0);
+        selectedOnlyRadio.setEnabled(selCount > 0);
+        JRadioButton allRowsRadio = new JRadioButton("All loaded result rows (" + totalCount + ")", selCount == 0);
+        ButtonGroup bg = new ButtonGroup();
+        bg.add(selectedOnlyRadio);
+        bg.add(allRowsRadio);
+
+        JCheckBox cascadeCheck = new JCheckBox("Open Cascade Update Studio (trace foreign keys)", defaultCascade);
+
+        JPanel form = new JPanel(new GridBagLayout());
+        GridBagConstraints gbc = new GridBagConstraints();
+        gbc.insets = new Insets(4, 6, 4, 6);
+        gbc.anchor = GridBagConstraints.WEST;
+        gbc.fill = GridBagConstraints.HORIZONTAL;
+
+        gbc.gridx = 0; gbc.gridy = 0; form.add(new JLabel("Target Table:"), gbc);
+        gbc.gridx = 1; gbc.weightx = 1.0; form.add(tableCombo, gbc);
+
+        gbc.gridx = 0; gbc.gridy = 1; gbc.weightx = 0; form.add(new JLabel("Column to Update:"), gbc);
+        gbc.gridx = 1; gbc.weightx = 1.0; form.add(colCombo, gbc);
+
+        JPanel valRow = new JPanel(new BorderLayout(6, 0));
+        valRow.add(valueField, BorderLayout.CENTER);
+        valRow.add(nullCheck, BorderLayout.EAST);
+        gbc.gridx = 0; gbc.gridy = 2; gbc.weightx = 0; form.add(new JLabel("New Value:"), gbc);
+        gbc.gridx = 1; gbc.weightx = 1.0; form.add(valRow, gbc);
+
+        JPanel scopePanel = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
+        scopePanel.add(selectedOnlyRadio);
+        scopePanel.add(Box.createHorizontalStrut(12));
+        scopePanel.add(allRowsRadio);
+        gbc.gridx = 0; gbc.gridy = 3; gbc.weightx = 0; form.add(new JLabel("Scope:"), gbc);
+        gbc.gridx = 1; gbc.weightx = 1.0; form.add(scopePanel, gbc);
+
+        gbc.gridx = 1; gbc.gridy = 4; form.add(cascadeCheck, gbc);
+
+        int res = JOptionPane.showConfirmDialog(this, form, "✏️ Update Column in Visual Join Result",
+                JOptionPane.OK_CANCEL_OPTION, JOptionPane.PLAIN_MESSAGE);
+        if (res != JOptionPane.OK_OPTION) return;
+
+        String targetAlias = (String) tableCombo.getSelectedItem();
+        String realTable = resolveRealTableName(targetAlias);
+        String targetCol = (String) colCombo.getSelectedItem();
+        if (realTable == null || targetCol == null || targetCol.trim().isEmpty()) return;
+
+        Object newValue = nullCheck.isSelected() ? null : valueField.getText();
+        boolean useSelectedOnly = selectedOnlyRadio.isSelected() && selCount > 0;
+        int[] targetViewRows;
+        if (useSelectedOnly) {
+            targetViewRows = joinResultTable.getSelectedRows();
+        } else {
+            targetViewRows = new int[totalCount];
+            for (int i = 0; i < totalCount; i++) targetViewRows[i] = i;
+        }
+
+        List<Map<String, Object>> extractedRows = extractRowsForTable(targetAlias, realTable, targetViewRows);
+        if (extractedRows.isEmpty()) {
+            JOptionPane.showMessageDialog(this,
+                    "No columns from '" + targetAlias + "' (" + realTable + ") were found in the current SELECT result.\n"
+                    + "Include at least its primary key or identifying columns in the query.",
+                    "Missing Identifying Columns", JOptionPane.WARNING_MESSAGE);
+            return;
+        }
+
+        if (cascadeCheck.isSelected()) {
+            new com.dbtool.panels.CascadeUpdateDialog(
+                    mainFrame, mainFrame.getDbManager(), realTable,
+                    extractedRows, targetCol, newValue, this::executeVisualJoin
+            ).setVisible(true);
+            return;
+        }
+
+        int confirm = JOptionPane.showConfirmDialog(this,
+                "Update column '" + targetCol + "' in table '" + realTable + "' to "
+                        + (newValue == null ? "NULL" : "'" + newValue + "'")
+                        + " for " + extractedRows.size() + " row(s)?",
+                "Confirm Column Update", JOptionPane.YES_NO_OPTION, JOptionPane.WARNING_MESSAGE);
+        if (confirm != JOptionPane.YES_OPTION) return;
+
+        executeVisualJoinColumnUpdate(realTable, targetCol, newValue, extractedRows);
+    }
+
+    public JTable getJoinResultTable() {
+        return joinResultTable;
+    }
+
+    public List<Map<String, Object>> extractRowsForTable(String targetAlias, String realTable, int[] viewRows) {
+        DefaultTableModel model = (DefaultTableModel) joinResultTable.getModel();
+        int colCount = model.getColumnCount();
+        List<Integer> matchingCols = new ArrayList<>();
+        List<String> matchingColNames = new ArrayList<>();
+
+        for (int c = 0; c < colCount; c++) {
+            String header = model.getColumnName(c);
+            if (header == null) continue;
+            if (header.contains(".")) {
+                String[] parts = header.split("\\.", 2);
+                if (parts[0].equalsIgnoreCase(targetAlias) || parts[0].equalsIgnoreCase(realTable)) {
+                    matchingCols.add(c);
+                    matchingColNames.add(parts[1]);
+                }
+            } else if (targetAlias.equalsIgnoreCase(getEffectiveBaseAlias()) || realTable.equalsIgnoreCase((String) baseTableDropdown.getSelectedItem())) {
+                matchingCols.add(c);
+                matchingColNames.add(header);
+            }
+        }
+
+        List<Map<String, Object>> rows = new ArrayList<>();
+        if (matchingCols.isEmpty()) return rows;
+
+        for (int vr : viewRows) {
+            int mr = joinResultTable.convertRowIndexToModel(vr);
+            Map<String, Object> rowMap = new LinkedHashMap<>();
+            for (int i = 0; i < matchingCols.size(); i++) {
+                rowMap.put(matchingColNames.get(i), model.getValueAt(mr, matchingCols.get(i)));
+            }
+            rows.add(rowMap);
+        }
+        return rows;
+    }
+
+    private void executeVisualJoinColumnUpdate(String realTable, String targetCol, Object newValue, List<Map<String, Object>> rows) {
+        DatabaseManager dbm = mainFrame.getDbManager();
+        setCursor(Cursor.getPredefinedCursor(Cursor.WAIT_CURSOR));
+        new SwingWorker<Integer, Void>() {
+            @Override
+            protected Integer doInBackground() throws Exception {
+                List<String> pks = dbm.getPrimaryKeys(realTable);
+                int updatedCount = 0;
+                for (Map<String, Object> row : rows) {
+                    List<String> whereCols = new ArrayList<>();
+                    List<Object> whereVals = new ArrayList<>();
+
+                    if (pks != null && !pks.isEmpty()) {
+                        for (String pk : pks) {
+                            for (Map.Entry<String, Object> e : row.entrySet()) {
+                                if (e.getKey().equalsIgnoreCase(pk)) {
+                                    whereCols.add(e.getKey());
+                                    whereVals.add(e.getValue());
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    if (whereCols.isEmpty()) {
+                        for (Map.Entry<String, Object> e : row.entrySet()) {
+                            whereCols.add(e.getKey());
+                            whereVals.add(e.getValue());
+                        }
+                    }
+
+                    StringBuilder sql = new StringBuilder("UPDATE ").append(dbm.quoteTableName(realTable))
+                            .append(" SET ").append(dbm.quoteColumnName(targetCol)).append(" = ? WHERE ");
+                    List<Object> params = new ArrayList<>();
+                    List<String> paramCols = new ArrayList<>();
+                    params.add(newValue);
+                    paramCols.add(targetCol);
+
+                    for (int i = 0; i < whereCols.size(); i++) {
+                        if (i > 0) sql.append(" AND ");
+                        String wc = whereCols.get(i);
+                        Object wv = whereVals.get(i);
+                        sql.append(dbm.quoteColumnName(wc));
+                        if (wv == null) {
+                            sql.append(" IS NULL");
+                        } else {
+                            sql.append(" = ?");
+                            params.add(wv);
+                            paramCols.add(wc);
+                        }
+                    }
+                    dbm.executeUpdateForTable(realTable, sql.toString(), paramCols, params);
+                    updatedCount++;
+                }
+                return updatedCount;
+            }
+
+            @Override
+            protected void done() {
+                setCursor(Cursor.getDefaultCursor());
+                try {
+                    int count = get();
+                    JOptionPane.showMessageDialog(VisualJoinTabPanel.this,
+                            "Updated " + count + " row(s) in '" + realTable + "'.",
+                            "Update Complete", JOptionPane.INFORMATION_MESSAGE);
+                    executeVisualJoin();
+                } catch (Exception ex) {
+                    Throwable cause = ex.getCause() != null ? ex.getCause() : ex;
+                    JOptionPane.showMessageDialog(VisualJoinTabPanel.this,
+                            "Failed to update column:\n" + cause.getMessage(),
+                            "Update Error", JOptionPane.ERROR_MESSAGE);
+                }
+            }
+        }.execute();
+    }
     }

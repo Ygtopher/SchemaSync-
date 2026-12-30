@@ -1,8 +1,16 @@
 # SchemaSync Changelog & Version History
 
-**Current Version:** 2.4.44  
+**Current Version:** 2.4.45  
 **Author:** NSENGIYUMVA Christophe  
 *Copyright © 2026 NSENGIYUMVA Christophe. All rights reserved.*
+
+---
+
+## [v2.4.45] - 2026-12-30
+
+### Added & Fixed
+- **Visual Join Builder Column Update:** Added an `Update Column` toolbar button and right-click context menu (`Update Column...` and `Cascade Update Column...`) to the Visual Join result grid so you can update any base or joined table column across selected or all loaded rows, with `Set NULL` and optional Cascade Update support.
+- **Alias-Aware Inline Grid Editing:** Updated `UpdatableTable` in Visual Join Builder to resolve table aliases and match the primary key belonging to the edited column's table/alias when double-clicking cells inline.
 
 ---
 
