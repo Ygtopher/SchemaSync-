@@ -450,24 +450,62 @@ public class ErDiagramPanel extends JPanel {
         graph.getModel().beginUpdate();
         try {
             Object parent = graph.getDefaultParent();
-            if (selected.contains("Organic")) {
-                mxFastOrganicLayout layout = new mxFastOrganicLayout(graph);
-                layout.setForceConstant(160);
-                layout.execute(parent);
-            } else if (selected.contains("Circular")) {
-                mxCircleLayout layout = new mxCircleLayout(graph);
-                layout.execute(parent);
-            } else if (selected.contains("Tree")) {
-                mxCompactTreeLayout layout = new mxCompactTreeLayout(graph);
-                layout.execute(parent);
-            } else {
-                mxHierarchicalLayout layout = new mxHierarchicalLayout(graph);
-                layout.setIntraCellSpacing(60);
-                layout.setInterRankCellSpacing(110);
-                layout.execute(parent);
+            try {
+                if (selected.contains("Organic")) {
+                    mxFastOrganicLayout layout = new mxFastOrganicLayout(graph);
+                    layout.setForceConstant(220);
+                    layout.execute(parent);
+                } else if (selected.contains("Circular")) {
+                    mxCircleLayout layout = new mxCircleLayout(graph);
+                    layout.execute(parent);
+                } else if (selected.contains("Tree")) {
+                    mxCompactTreeLayout layout = new mxCompactTreeLayout(graph);
+                    layout.execute(parent);
+                } else {
+                    mxHierarchicalLayout layout = new mxHierarchicalLayout(graph);
+                    layout.setIntraCellSpacing(60);
+                    layout.setInterRankCellSpacing(110);
+                    layout.execute(parent);
+                }
+            } catch (Exception layoutEx) {
+                System.err.println("ER Diagram layout '" + selected + "' failed (" + layoutEx.getMessage() + "), falling back to grid/organic layout.");
+                try {
+                    mxFastOrganicLayout fallback = new mxFastOrganicLayout(graph);
+                    fallback.setForceConstant(240);
+                    fallback.execute(parent);
+                } catch (Exception organicEx) {
+                    applyFallbackGridLayout(parent);
+                }
             }
         } finally {
             graph.getModel().endUpdate();
+        }
+    }
+
+    private void applyFallbackGridLayout(Object parent) {
+        Object[] vertices = graph.getChildVertices(parent);
+        if (vertices == null || vertices.length == 0) return;
+        int cols = Math.max(1, (int) Math.ceil(Math.sqrt(vertices.length)));
+        double x = 40;
+        double y = 40;
+        double maxRowHeight = 0;
+        int colIdx = 0;
+        for (Object v : vertices) {
+            com.mxgraph.model.mxGeometry geom = graph.getModel().getGeometry(v);
+            if (geom == null) continue;
+            com.mxgraph.model.mxGeometry nextGeom = (com.mxgraph.model.mxGeometry) geom.clone();
+            nextGeom.setX(x);
+            nextGeom.setY(y);
+            graph.getModel().setGeometry(v, nextGeom);
+            x += nextGeom.getWidth() + 60;
+            maxRowHeight = Math.max(maxRowHeight, nextGeom.getHeight());
+            colIdx++;
+            if (colIdx >= cols) {
+                colIdx = 0;
+                x = 40;
+                y += maxRowHeight + 60;
+                maxRowHeight = 0;
+            }
         }
     }
 

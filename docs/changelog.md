@@ -1,8 +1,15 @@
 # SchemaSync Changelog & Version History
 
-**Current Version:** 2.4.49  
+**Current Version:** 2.4.50  
 **Author:** NSENGIYUMVA Christophe  
 *Copyright © 2026 NSENGIYUMVA Christophe. All rights reserved.*
+
+---
+
+## [v2.4.50] - 2026-12-30
+
+### Fixed
+- **ER Diagram Layout Crash:** Fixed `Index -99999999 out of bounds` errors in `ErDiagramPanel` when JGraphX `mxHierarchicalLayout` encounters self-referencing foreign keys, cycles, or disconnected tables by adding automatic fallback to organic and non-overlapping grid layouts.
 
 ---
 
