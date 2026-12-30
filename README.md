@@ -32,8 +32,8 @@ SchemaSync is a desktop app and command-line tool for comparing, querying, and m
 Download the latest release for your OS from [GitHub Releases](https://github.com/Ygtopher/SchemaSync-/releases/latest):
 
 - **Windows (no Java needed):** Extract `SchemaSync-windows-x64.zip` and run `SchemaSync.exe`.
-- **Windows Installer (requires Java 21+):** Run `SchemaSync-Setup.exe`.
-- **Linux / Cross-platform (requires Java 21+):** Install the `.deb` or `.rpm` package, or run `java -jar SchemaSync.jar`.
+- **Windows Executable / Installer (requires Java 21+):** Run `SchemaSync.exe` or `SchemaSync-Setup.exe`.
+- **macOS / Linux / Cross-platform (requires Java 21+):** Run `java -jar SchemaSync.jar` for the desktop app, or `java -jar schemasync-cli.jar` for the CLI.
 
 ### 2. Connect to a Database
 - Click **+ Connect** to enter a PostgreSQL/MySQL host and credentials (leave the database name blank to pick from discovered databases), or open a local SQLite / MS Access file.
@@ -41,13 +41,14 @@ Download the latest release for your OS from [GitHub Releases](https://github.co
 
 ### 3. Run Your First Schema Diff & Sync
 - **In the desktop app:** Open **Table Compare** or **Dual DB Compare** to diff two tables or databases side-by-side, inspect **Schema Snapshots** for drift, generate `UP`/`DOWN` migration DDL, and dry-run or apply changes inside a transaction.
-- **In the CLI:** Compare two schemas and print `ALTER TABLE` / `CREATE TABLE` migration statements:
+- **In the CLI:** Compare two schemas and print migration DDL (with `prod_db` as `--source` and `staging_db` as `--target`, `--ddl` prints `ALTER TABLE` statements to update `prod_db` to match `staging_db`):
   ```bash
-  java -jar release/schemasync-cli.jar diff \
-    --source "jdbc:postgresql://localhost:5432/staging_db" --source-user postgres --source-pass secret \
-    --target "jdbc:postgresql://localhost:5432/prod_db"     --target-user postgres --target-pass secret \
+  java -jar schemasync-cli.jar diff \
+    --source "jdbc:postgresql://localhost:5432/prod_db"    --source-user postgres --source-pass "$SOURCE_DB_PASS" \
+    --target "jdbc:postgresql://localhost:5432/staging_db" --target-user postgres --target-pass "$TARGET_DB_PASS" \
     --ddl
   ```
+  > **Security note:** Avoid literal passwords in commands so they don't end up in shell history or CI logs; keep in mind that command-line arguments can still be visible in the OS process list while the command runs.
 
 ---
 
@@ -79,23 +80,17 @@ SchemaSync is organized as a 3-module Maven reactor:
 
 ## CLI Usage
 
-The CLI (`schemasync-cli.jar`) takes standard JDBC URLs and explicit `--source-user` / `--source-pass` (or `--user` / `--pass`) flags so it can run statelessly in CI/CD without relying on GUI profiles:
+The CLI (`schemasync-cli.jar`) takes standard JDBC URLs and explicit credential flags so it can run statelessly in CI/CD without relying on GUI profiles (see [Quick Start](#3-run-your-first-schema-diff--sync) for `diff --ddl`):
 
 ```bash
-# 1. Compare schemas and print migration DDL
-java -jar release/schemasync-cli.jar diff \
-  --source "jdbc:postgresql://localhost:5432/source_db" --source-user postgres --source-pass secret \
-  --target "jdbc:postgresql://localhost:5432/target_db" --target-user postgres --target-pass secret \
-  --ddl
+# 1. Fail a CI build (exit code 2) if schema drift is detected
+java -jar schemasync-cli.jar drift-check \
+  --source "jdbc:postgresql://localhost:5432/prod_db"     --source-user postgres --source-pass "$SOURCE_DB_PASS" \
+  --target "jdbc:postgresql://localhost:5432/expected_db" --target-user postgres --target-pass "$TARGET_DB_PASS"
 
-# 2. Fail a CI build (exit code 2) if schema drift is detected
-java -jar release/schemasync-cli.jar drift-check \
-  --source "jdbc:postgresql://localhost:5432/expected_db" --source-user postgres --source-pass secret \
-  --target "jdbc:postgresql://localhost:5432/prod_db"     --target-user postgres --target-pass secret
-
-# 3. Export a query result to CSV, JSON, Markdown, XLSX, or SQL
-java -jar release/schemasync-cli.jar export \
-  --url "jdbc:postgresql://localhost:5432/prod_db" --user postgres --pass secret \
+# 2. Export a query result to CSV, JSON, Markdown, XLSX, or SQL
+java -jar schemasync-cli.jar export \
+  --url "jdbc:postgresql://localhost:5432/prod_db" --user postgres --pass "$DB_PASS" \
   --query "SELECT * FROM employees" \
   --format csv \
   --out employees.csv
@@ -109,11 +104,12 @@ See [docs/api-and-cli.md](docs/api-and-cli.md) for all flags and options.
 
 | Package | Java 21 Required? | Notes |
 | :--- | :--- | :--- |
-| `SchemaSync-windows-x64.zip` | No (bundled) | Self-contained `jpackage` app image. |
-| `SchemaSync-Setup.exe` | Yes | Windows Inno Setup installer. |
-| `schemasync_<ver>_all.deb` | Yes | `sudo apt install ./schemasync_2.4.51_all.deb` |
-| `schemasync-<ver>.noarch.rpm` | Yes | `sudo dnf install ./schemasync-2.4.51-1.fc44.noarch.rpm` |
-| `SchemaSync.jar` / `schemasync-cli.jar` | Yes | Cross-platform: `java -jar SchemaSync.jar` |
+| `SchemaSync-windows-x64.zip` | No (bundled) | Self-contained `jpackage` app image for Windows. |
+| `SchemaSync-Setup.exe` / `SchemaSync.exe` | Yes | Windows Inno Setup installer and launcher. |
+| `SchemaSync.jar` / `schemasync-cli.jar` | Yes | Cross-platform (Windows, macOS, Linux): `java -jar SchemaSync.jar` |
+| `schemasync_<version>_all.deb` | Yes | Built via `-Pjpackage`: `sudo apt install ./schemasync_<version>_all.deb` |
+| `schemasync-<version>.noarch.rpm` | Yes | Built via `-Pjpackage`: `sudo dnf install ./schemasync-<version>.noarch.rpm` |
+| `SchemaSync-<version>.dmg` | No (bundled) | macOS app image built from source via `mvn clean package -Pjpackage`. |
 
 ---
 
