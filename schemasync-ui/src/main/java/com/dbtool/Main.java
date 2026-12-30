@@ -32,7 +32,7 @@ import com.dbtool.session.SessionManager;
 import com.dbtool.ui.components.SessionTabBar;
 
 public class Main extends JFrame {
-    public static final String APP_VERSION = "2.4.48";
+    public static final String APP_VERSION = "2.4.49";
     private JTabbedPane tabbedPane;
     private com.dbtool.panels.MultiTabContainer<BrowseTab> browseTabContainer;
     private com.dbtool.panels.MultiTabContainer<VisualJoinTab> joinTabContainer;
@@ -2665,13 +2665,25 @@ public class Main extends JFrame {
                             try {
                                 SwingUtilities.invokeAndWait(() -> {
                                     JPasswordField pf = new JPasswordField();
+                                    char defaultEcho = pf.getEchoChar();
+                                    JToggleButton showPassBtn = new JToggleButton("\uD83D\uDC41");
+                                    showPassBtn.setToolTipText("Show / Hide Password");
+                                    showPassBtn.setMargin(new Insets(0, 6, 0, 6));
+                                    showPassBtn.setFocusable(false);
+                                    showPassBtn.addActionListener(ev -> pf.setEchoChar(showPassBtn.isSelected() ? (char) 0 : defaultEcho));
+
+                                    JPanel passPanel = new JPanel(new BorderLayout(4, 0));
+                                    passPanel.add(pf, BorderLayout.CENTER);
+                                    passPanel.add(showPassBtn, BorderLayout.EAST);
+
+                                    SwingUtilities.invokeLater(pf::requestFocusInWindow);
                                     int opt = JOptionPane.showConfirmDialog(
                                             Main.this,
                                             new Object[]{
                                                     "Host " + host + ":" + port + " is reachable, but no saved password was found for "
                                                             + (user != null ? user : "user") + (dbName != null ? " / " + dbName : "") + ".",
-                                                    "Enter password to reconnect:"
-                                            , pf},
+                                                    "Enter password to reconnect:",
+                                                    passPanel},
                                             "Database Password Required",
                                             JOptionPane.OK_CANCEL_OPTION,
                                             JOptionPane.QUESTION_MESSAGE);

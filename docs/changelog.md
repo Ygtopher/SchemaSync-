@@ -1,8 +1,15 @@
 # SchemaSync Changelog & Version History
 
-**Current Version:** 2.4.48  
+**Current Version:** 2.4.49  
 **Author:** NSENGIYUMVA Christophe  
 *Copyright © 2026 NSENGIYUMVA Christophe. All rights reserved.*
+
+---
+
+## [v2.4.49] - 2026-12-30
+
+### Added
+- **Password Reveal Toggle on Restore Prompt:** Added a show/hide eye toggle button and automatic input focus to the `Database Password Required` reconnection dialog during workspace restore.
 
 ---
 
