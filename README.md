@@ -8,11 +8,14 @@
 SchemaSync is a desktop app and command-line tool for comparing, querying, and managing **PostgreSQL, MySQL, SQLite, MS Access, and H2** databases. It detects schema drift, generates migration scripts, and includes a visual query builder.
 
 <p align="center">
-  <img src="docs/images/browse-tables.png" alt="SchemaSync Browse and Search data table grid" width="880" />
+  <img src="docs/images/browse-search-demo.gif" alt="SchemaSync Browse and Search demo: selecting a table, running a query, and inspecting rows in a form" width="880" />
 </p>
 
 <details>
-<summary>More screenshots: Telemetry dashboard & detached session window</summary>
+<summary>More screenshots: Data grid, telemetry dashboard & detached session window</summary>
+<p align="center">
+  <img src="docs/images/browse-tables.png" alt="SchemaSync Browse and Search data table grid" width="820" />
+</p>
 <p align="center">
   <img src="docs/images/dashboard-workspace.png" alt="SchemaSync multi-connection workspace and telemetry dashboard" width="820" />
 </p>
